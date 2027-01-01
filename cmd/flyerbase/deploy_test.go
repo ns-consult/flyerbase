@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -370,4 +371,45 @@ func TestReadAppFile(t *testing.T) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
+}
+
+// A rewrite to a function that isn't there only answers 502 once the site is live.
+func TestDeployWarnsAboutRewritesToNoFunction(t *testing.T) {
+	e, dir := newEnvironment(t), shopApp(t)
+	for _, o := range []client.Object{
+		&v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Namespace: "fb-shop-dev", Name: "by-hand"}},
+		&v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Namespace: "elsewhere", Name: "far-away"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "fb-shop-dev", Name: "renderer"}},
+	} {
+		if err := e.client.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, "functions: {codebase: shop, files: [fn.yaml], prune: true}\nsites: {www: {dir: dist, config: firebase.json}}\n", dir, "flyerbase.yaml")
+	write(t, `{"hosting": {"rewrites": [
+		{"source": "/night", "function": "nightly"}, {"source": "/order", "function": "onOrder"}, {"source": "/hand", "function": "byHand"},
+		{"source": "/page", "function": "renderer"}, {"source": "/pay/**", "function": "placeOrder"}, {"regex": "/far/.*", "function": "farAway"},
+		{"source": "**", "destination": "/index.html"}]}}`, dir, "firebase.json")
+	expect := func(live bool, want ...string) {
+		t.Helper()
+		_, r, err := e.run(t, dir)
+		if err != nil || r.Live != live || !slices.Equal(r.Warnings, want) {
+			t.Fatalf("live %v, %v, warnings:\n%s", r.Live, err, strings.Join(r.Warnings, "\n"))
+		}
+		var out strings.Builder
+		if err := r.print(&out, false); err != nil || strings.Count(out.String(), "warning: ") != len(want) {
+			t.Errorf("%v, %s", err, out.String())
+		}
+	}
+	const pay = "site www: /pay/** leads to the function place-order, which fb-shop-dev doesn't have"
+	const far = "site www: /far/.* leads to the function far-away, which fb-shop-dev doesn't have"
+	e.deploy.dryRun = true
+	expect(false, pay, far)
+	e.deploy.dryRun = false
+	expect(true, pay, far)
+
+	// This deploy takes nightly away.
+	onOrder, _, _ := strings.Cut(shopFunctions, "---")
+	write(t, onOrder, dir, "fn.yaml")
+	expect(true, "site www: /night leads to the function nightly, which fb-shop-dev doesn't have", pay, far)
 }
