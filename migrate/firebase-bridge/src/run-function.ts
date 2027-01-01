@@ -321,8 +321,8 @@ function toMessageEvent(e: CloudEvent): Record<string, unknown> {
         messageId,
         publishTime,
       },
-      // Knative sets K_SERVICE to the Function's name: each has a subscription of its own.
-      subscription: `projects/${project}/subscriptions/${process.env.K_SERVICE || topic}`,
+      // Each Function has a subscription of its own.
+      subscription: `projects/${project}/subscriptions/${process.env.FLYERBASE_FUNCTION || topic}`,
     },
   };
 }
