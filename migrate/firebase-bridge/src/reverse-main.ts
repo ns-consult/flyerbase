@@ -5,6 +5,7 @@
 //   FLYERBASE_URL        Data API base URL
 //   FLYERBASE_AUTH_URL   Auth API base URL, for the workload token
 //   FLYERBASE_AUDIENCE   audience of the Google ID token (default flyerbase-auth)
+//   FLYERBASE_TOKEN      a token to use in place of these two, as for flyerbase-emulator
 //   FIRESTORE_PROJECT    Firebase project to write (default: the ambient one)
 //   MIRROR_SOURCE        the Firestore database's name for the records of where a
 //                        change came from (default: keep none)
@@ -23,7 +24,7 @@ import { FieldValue, GeoPoint, Timestamp, getFirestore } from "firebase-admin/fi
 import { Flyerbase } from "@flyerbase/web";
 import { FirestoreMirror, ReverseBridge, type FsLike } from "./reverse.js";
 import { reverseServer } from "./reverse-server.js";
-import { googleWorkloadToken } from "./token.js";
+import { bridgeToken } from "./token.js";
 
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
@@ -34,7 +35,7 @@ const env = (k: string, d?: string) => {
 const app = initializeApp(process.env.FIRESTORE_PROJECT ? { projectId: process.env.FIRESTORE_PROJECT } : undefined);
 const db = new Flyerbase({
   url: env("FLYERBASE_URL"),
-  token: googleWorkloadToken({ authUrl: env("FLYERBASE_AUTH_URL"), audience: env("FLYERBASE_AUDIENCE", "flyerbase-auth") }),
+  token: bridgeToken(),
 });
 const roots = process.env.REVERSE_COLLECTIONS?.split(",").map((c) => c.trim()).filter(Boolean);
 const bridge = new ReverseBridge({

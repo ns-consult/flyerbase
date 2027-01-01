@@ -1,7 +1,7 @@
 // The way back for a Storage slice (docs/migrating-from-firebase.md, "Storage
 // and the way back"). Configuration comes from the environment:
 //
-//   FLYERBASE_URL, FLYERBASE_AUTH_URL, FLYERBASE_AUDIENCE, FIRESTORE_PROJECT
+//   FLYERBASE_URL, FLYERBASE_AUTH_URL, FLYERBASE_AUDIENCE, FLYERBASE_TOKEN, FIRESTORE_PROJECT
 //                          as for the parity job (parity-main.ts)
 //   FLYERBASE_STORAGE_URL  Storage API base URL (default FLYERBASE_URL)
 //   STORAGE_STEP           "baseline", run when uploads move to Flyerbase, or
@@ -26,7 +26,7 @@ import { Flyerbase } from "@flyerbase/web";
 import { firestoreSource, type FirestoreLike } from "./backfill.js";
 import { StorageClient } from "./storage.js";
 import { objectReferences, startStorageSwitch, storageReturn, type GcsWritableBucket } from "./storage-return.js";
-import { googleWorkloadToken } from "./token.js";
+import { bridgeToken } from "./token.js";
 
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
@@ -39,7 +39,7 @@ async function main(): Promise<number> {
   const step = env("STORAGE_STEP");
   if (step !== "baseline" && step !== "return") throw new Error("STORAGE_STEP must be baseline or return");
   const url = env("FLYERBASE_URL");
-  const token = googleWorkloadToken({ authUrl: env("FLYERBASE_AUTH_URL"), audience: env("FLYERBASE_AUDIENCE", "flyerbase-auth") });
+  const token = bridgeToken();
   const app = initializeApp(process.env.FIRESTORE_PROJECT ? { projectId: process.env.FIRESTORE_PROJECT } : undefined);
   const firebaseBucket = env("STORAGE_FIREBASE_BUCKET");
   const keys = list("STORAGE_METADATA");
