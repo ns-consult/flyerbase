@@ -279,12 +279,10 @@ func (l *localFunctions) stop() {
 
 // run starts the function's program on a free port.
 func (f *localFunction) run(l *localFunctions, data string, signIn *authService) error {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := freePort()
 	if err != nil {
 		return err
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
 	f.url = "http://127.0.0.1:" + strconv.Itoa(port)
 	env, err := f.environ(l, port, data, signIn)
 	if err != nil {
