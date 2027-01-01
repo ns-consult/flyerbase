@@ -97,8 +97,17 @@ describe("a codebase as Functions", () => {
       "*/5 * * * *": { cron: "0 */5 * * * *" }, "0 9 * * 7": { cron: "0 0 9 * * 0" }, "0 9 * * 5-7": { cron: "0 0 9 * * 5-6,0" }, "0 9 * * 0-7": { cron: "0 0 9 * * *" },
       "every 5 minutes": { every: "5m" }, "every 1 hours": { every: "1h" }, "every minute": { every: "1m" },
       "every day 09:05": { cron: "0 5 9 * * *" }, "every monday 00:00": { cron: "0 0 0 * * 1" }, "every mon,wed 18:30": { cron: "0 30 18 * * 1,3" },
+      "1 of month 00:00": { cron: "0 0 0 1 * *" }, "1,8,15 of month 09:30": { cron: "0 30 9 1,8,15 * *" }, "1 of jan,april 00:00": { cron: "0 0 0 1 1,4 *" },
+      "every monday of sep, oct 09:00": { cron: "0 0 9 * 9,10 1" }, "every day of month 09:00": { cron: "0 0 9 * * *" },
+      "every 24 hours": { every: "24h" }, "every 2 hours synchronized": { cron: "0 0 */2 * * *" }, "every 24 hours synchronized": { cron: "0 0 0 * * *" },
+      "every 15 minutes synchronized": { cron: "0 */15 * * * *" }, "every 1 minutes synchronized": { cron: "0 * * * * *" },
+      "every 1 hours from 08:00 to 16:00": { cron: "0 0 8,9,10,11,12,13,14,15,16 * * *" }, "every 2 hours from 22:30 to 03:00": { cron: "0 30 0,2,22 * * *" },
+      "every 5 minutes from 10:00 to 13:59": { cron: "0 */5 10,11,12,13 * * *" },
     })) assert.deepEqual(timetable(from), to, from);
-    for (const no of ["1st monday of month 09:00", "every 0 minutes", "every day 25:00", "every 5 minutes from 10:00 to 14:00", "every 2 days", "@daily"]) assert.throws(() => timetable(no), /can't be read/, no);
+    for (const no of [
+      "1st monday of month 09:00", "every 0 minutes", "every day 25:00", "every 5 minutes from 10:00 to 14:00", "every 2 days", "@daily", "1 09:00", "32 of month 09:00", "0 of month 09:00",
+      "1 of moon 09:00", "every 5 hours synchronized", "every 90 minutes from 10:00 to 11:30", "every 5 minutes from 10:00 to 24:00", "every 0 hours synchronized",
+    ]) assert.throws(() => timetable(no), /can't be read/, no);
   });
 
   test("a task queue has its own tries and rate", async () => {

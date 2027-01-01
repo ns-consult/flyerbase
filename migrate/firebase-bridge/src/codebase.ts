@@ -304,6 +304,7 @@ function backoff(tries: number, r: Values): { backoff?: string[] } {
 }
 
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /** A timetable of Google's (five fields, or words such as "every 5 minutes") as Flyerbase's, whose cron has the seconds first. */
 export function timetable(schedule: string): { cron: string } | { every: string } {
@@ -319,14 +320,55 @@ export function timetable(schedule: string): { cron: string } | { every: string 
     return { cron: ["0", ...fields.slice(0, 4), days.join(",")].join(" ") };
   }
   const lower = s.toLowerCase();
-  const every = /^every (?:(\d+) )?(minute|min|hour)s?$/.exec(lower);
-  if (every && every[1] !== "0") return { every: `${every[1] ?? 1}${every[2] === "hour" ? "h" : "m"}` };
-  const at = /^every ([a-z, ]+?) (\d{1,2}):(\d{2})$/.exec(lower);
-  if (at && Number(at[2]) < 24 && Number(at[3]) < 60) {
-    const days: (string | number)[] = at[1] === "day" ? ["*"] : at[1].split(/, ?/).map((d) => weekdays.findIndex((w) => w === d || w.slice(0, 3) === d));
-    if (!days.includes(-1)) return { cron: `0 ${Number(at[3])} ${Number(at[2])} * * ${days.join(",")}` };
+  const no = (why: string) => new Error(`the schedule ${text(schedule)} can't be read: ${why}`);
+  const every = /^every (?:(\d+) )?(minute|min|hour)s?(?: (synchronized)| from (\d{1,2}:\d{2}) to (\d{1,2}:\d{2}))?$/.exec(lower);
+  if (every && every[1] !== "0") {
+    const [, n = "1", unit, synchronized, from = "00:00", to = "23:59"] = every;
+    if (!synchronized && !every[4]) return { every: `${n}${unit === "hour" ? "h" : "m"}` };
+    const step = Number(n) * (unit === "hour" ? 60 : 1);
+    if (synchronized && (24 * 60) % step !== 0) throw no("synchronized needs an interval that a day is a multiple of");
+    const [first, last] = [minuteOf(from), minuteOf(to)];
+    if (first !== undefined && last !== undefined) {
+      const starts: number[] = [];
+      for (let t = first; t <= (last < first ? last + 24 * 60 : last); t += step) starts.push(t % (24 * 60));
+      const minutes = [...new Set(starts.map((t) => t % 60))];
+      const hours = [...new Set(starts.map((t) => Math.floor(t / 60)))];
+      // A cron line means each of its minutes in each of its hours.
+      if (minutes.length * hours.length !== starts.length) throw no(`no single cron line has just these ${starts.length} starts a day. Often an end a minute earlier is enough, such as "to 13:59" in place of "to 14:00", or two functions`);
+      return { cron: `0 ${list(minutes, 60)} ${list(hours, 24)} * * *` };
+    }
   }
-  throw new Error(`the schedule ${text(schedule)} can't be read: use five cron fields, "every 5 minutes", "every 2 hours", "every day 09:00" or "every monday 09:00"`);
+  const at = /^(?:every ([a-z, ]+?)|(\d{1,2}(?:, ?\d{1,2})*))(?: of ([a-z, ]+))? (\d{1,2}:\d{2})$/.exec(lower);
+  const time = at && minuteOf(at[4]);
+  if (at && time !== null && time !== undefined && (at[3] || at[1])) {
+    const days = !at[1] || at[1] === "day" ? "*" : named(at[1], weekdays, 0);
+    const dates = at[2] ? at[2].split(/, ?/).map(Number) : [];
+    const inMonths = !at[3] || at[3] === "month" ? "*" : named(at[3], months, 1);
+    if (days && inMonths && dates.every((d) => d >= 1 && d <= 31)) {
+      return { cron: `0 ${time % 60} ${Math.floor(time / 60)} ${dates.join(",") || "*"} ${inMonths} ${days}` };
+    }
+  }
+  if (/^(\d+(st|nd|rd|th)|first|second|third|fourth|fifth)\b/.test(lower)) throw no('no cron line says "the 2nd monday". Run it every monday, and have the function return on the others');
+  throw no('use five cron fields, "every 5 minutes", "every 2 hours", "every day 09:00", "every monday 09:00" or "1,15 of month 09:00"');
+}
+
+/** The minute of the day, if it is a time. */
+function minuteOf(time: string): number | undefined {
+  const [h, m] = time.split(":").map(Number);
+  return h < 24 && m < 60 ? h * 60 + m : undefined;
+}
+
+/** Names or their first three letters as the numbers of a cron field. */
+function named(names: string, all: string[], first: number): string | undefined {
+  const found = names.split(/, ?/).map((n) => all.findIndex((a) => a === n || a.slice(0, 3) === n));
+  return found.includes(-1) ? undefined : found.map((i) => i + first).join(",");
+}
+
+/** Values of a cron field that has `size` of them, as short as it goes. */
+function list(values: number[], size: number): string {
+  const step = size / values.length;
+  if (values.length > 1 && values.every((v, i) => v === i * step)) return step === 1 ? "*" : `*/${step}`;
+  return values.sort((a, b) => a - b).join(",");
 }
 
 /** Function resources as YAML, one part each. */
