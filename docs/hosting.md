@@ -222,7 +222,9 @@ a missing script are `no-cache`, whatever the config says ([why](#a-cdn-in-front
 A rewrite names the `Function` resource, whose name has no capitals. A name as Firebase
 has it becomes one when the site is deployed: `placeOrder` is `place-order`,
 `webhook-onPaid` is `webhook-on-paid`, `getURLFor` is `get-url-for` and `my_fn` is `my-fn`.
-So call the resource that, or write the name that it has into the rewrite. The
+[The kit for a whole codebase](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase)
+gives its resources the same names. If you write them yourself, name them so, or put the
+name that a resource has into the rewrite. The
 [`http.name`](functions.md#public-functions) of a function plays no part here.
 
 Firebase's longer form works too:

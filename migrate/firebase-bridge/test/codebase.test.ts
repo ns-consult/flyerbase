@@ -76,6 +76,10 @@ describe("a codebase as Functions", () => {
     for (const [from, to] of Object.entries({
       placeOrder: "place-order", HTMLToPdf: "html-to-pdf", "admin.cleanUp": "admin-clean-up", old_name: "old-name", v2Sync: "v2-sync", $x: "x", sendSMS: "send-sms",
     })) assert.equal(functionName(from), to);
+    // A site's rewrites turn the same names into the same resources.
+    const shared = JSON.parse(readFileSync(path.join(kit, "../../internal/hosting/testdata/function-names.json"), "utf8")) as Record<string, string>;
+    assert.ok(Object.keys(shared).length > 0);
+    for (const [from, to] of Object.entries(shared)) assert.equal(functionName(from), to);
     const { onCall } = await import("firebase-functions/v2/https");
     const f = onCall(() => 1);
     const out = codebase({ placeOrder: f, place_order: f, ["x".repeat(64)]: f, _1: f, pay$now: f }, { image, app: "/app", codebase: "shop" });
