@@ -100,7 +100,9 @@ func largeRequests(t *testing.T, at, path, contentType, again string) {
 	for range 20 {
 		status, body := send("large", 9<<20)
 		got[status]++
-		if status == "503 " && !strings.Contains(body, "can be sent again") {
+		// Now and then Envoy picks the dead replica for its second try too. Then
+		// the 503 is its own, which says that it reached nobody.
+		if status == "503 " && !strings.Contains(body, "can be sent again") && !strings.Contains(body, "remote connection failure") {
 			t.Errorf("503 with %q", body)
 		}
 	}
