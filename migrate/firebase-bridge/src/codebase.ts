@@ -6,7 +6,7 @@ import { callable } from "./run-callable.js";
 import { requestFunction } from "./run-request.js";
 import { endpointOf } from "./endpoint.js";
 import { noBucket } from "./firebase-config.js";
-import { runnable } from "./run-function.js";
+import { firstUserEvent, runnable } from "./run-function.js";
 
 export interface CodebaseOptions {
   /** The image with the kit and the app, for all functions. Either this or source. */
@@ -243,6 +243,8 @@ function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note)
       const { topic } = filters;
       if (!/^[A-Za-z][A-Za-z0-9._~+%-]{2,254}$/.test(topic ?? "")) throw new Error(`the topic ${text(topic ?? "")}: a topic's name has 3 to 255 letters, digits and -_.~+%, a letter first`);
       spec.trigger = { topic: { name: topic } };
+    } else if (event.eventType.startsWith(firstUserEvent)) {
+      spec.trigger = { user: { events: [event.eventType.endsWith(".create") ? "created" : "deleted"] } };
     } else {
       throw new Error(`no trigger is known for events of the type ${event.eventType}`);
     }

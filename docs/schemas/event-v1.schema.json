@@ -31,6 +31,7 @@
     "agentrevision": { "type": "string" },
     "functionrevision": { "type": "string", "description": "Revision of the function that wrote the event, from its workload token" },
     "operator": { "type": "string", "description": "Who ran the command that made this change with an environment's own keys, as their machine says" },
+    "imported": { "type": "boolean", "description": "On auth.v1.userCreated: the user had their account at another identity provider before, and kept its uid" },
     "approvalid": { "type": "string" },
     "purpose": { "type": "string" },
     "taint": { "type": "string", "description": "Comma separated labels" },

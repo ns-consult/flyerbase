@@ -143,6 +143,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).
+- A `Function` can start when somebody signs up or is deleted (`trigger.user`), but not for users who
+  are imported. The bridge kit runs and deploys `auth.user().onCreate` and `onDelete` on it
+  ([Users](docs/functions.md#users)).
 - A site's rewrite to a function takes the function's name on Firebase, and the form with
   `functionId`, so that `firebase.json` stays as it is.
 - A public function can have the name that its callers know, such as `placeOrder` (`http.name`).

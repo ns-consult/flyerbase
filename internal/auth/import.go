@@ -379,7 +379,11 @@ func (d *Directory) importRecord(ctx context.Context, iu ImportUser, opts Import
 		res.access, err = accessChange(cur, stored, next)
 	}
 	if err == nil && !opts.DryRun {
-		err = d.putData(ctx, res.wrote, iu.UID, record, seq, by)
+		if cur == nil {
+			err = d.putImported(ctx, iu.UID, record, by)
+		} else {
+			err = d.putData(ctx, res.wrote, iu.UID, record, seq, by)
+		}
 	}
 	if err != nil {
 		return importResult{}, fmt.Errorf("import %s: %w", iu.UID, err)

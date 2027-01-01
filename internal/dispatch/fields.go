@@ -29,7 +29,7 @@ func (t Trigger) validateFields() error {
 	case t.Queue != "":
 		kind = "queue"
 	case len(tok) > 3 && tok[0] == subject.Root && tok[3] != "db":
-		kind = map[string]string{"bucket": "storage", "obj": "storage", "schedule": "schedule", "task": "queue", "config": "flag"}[tok[3]]
+		kind = map[string]string{"bucket": "storage", "obj": "storage", "schedule": "schedule", "task": "queue", "config": "flag", "auth": "user"}[tok[3]]
 		if kind == "" {
 			kind = tok[3]
 		}
@@ -57,10 +57,11 @@ func (t Trigger) fieldPaths() [][]string {
 }
 
 // passes says of a message whether the function gets it as far as its fields
-// go, or is nil for a trigger without fields.
+// go, and whether a user is new. It is nil for a trigger that takes all of its
+// types.
 func (t Trigger) passes() func(jetstream.Msg) bool {
 	fields := t.fieldPaths()
-	if len(fields) == 0 {
+	if len(fields) == 0 && !slices.Contains(t.Types, event.UserCreated) {
 		return nil
 	}
 	return func(m jetstream.Msg) bool {
@@ -71,7 +72,10 @@ func (t Trigger) passes() func(jetstream.Msg) bool {
 		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
 			return false
 		}
-		return fieldsChanged(&ev, fields)
+		if ev.Type == event.UserCreated && ev.Imported {
+			return false // else moving an app here would welcome everybody again
+		}
+		return len(fields) == 0 || fieldsChanged(&ev, fields)
 	}
 }
 

@@ -44,6 +44,10 @@ func TestCompile(t *testing.T) {
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_TOPICS", Filter: "fb.demo.dev.topic.user~2Esigned-up", Types: []string{event.TopicPublished}}},
 		{"job", v1alpha1.FunctionTrigger{Job: &v1alpha1.JobTrigger{Name: "export"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_JOBS", Filter: "fb.demo.dev.job.export", Types: []string{event.JobFinished}}},
+		{"users", v1alpha1.FunctionTrigger{User: &v1alpha1.UserTrigger{}},
+			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_AUTH", Filter: "fb.demo.dev.auth.user.>", Types: []string{event.UserCreated, event.UserDeleted}}},
+		{"new users", v1alpha1.FunctionTrigger{User: &v1alpha1.UserTrigger{On: []v1alpha1.UserOp{"created"}}},
+			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_AUTH", Filter: "fb.demo.dev.auth.user.>", Types: []string{event.UserCreated}}},
 		{"whole bucket", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.>", Types: []string{event.ObjectFinalized}}},
 	}
@@ -76,6 +80,8 @@ func TestCompile(t *testing.T) {
 		{Job: &v1alpha1.JobTrigger{Name: "export"}, Task: &v1alpha1.TaskTrigger{}},
 		{Topic: &v1alpha1.TopicTrigger{Name: "a topic"}},
 		{Topic: &v1alpha1.TopicTrigger{Name: "orders"}, Task: &v1alpha1.TaskTrigger{}},
+		{User: &v1alpha1.UserTrigger{On: []v1alpha1.UserOp{"updated"}}},
+		{User: &v1alpha1.UserTrigger{}, Topic: &v1alpha1.TopicTrigger{Name: "orders"}},
 		{Config: &v1alpha1.ConfigTrigger{}, Task: &v1alpha1.TaskTrigger{}},
 	} {
 		if _, err := Compile("demo", "dev", "f", &bad); err == nil {

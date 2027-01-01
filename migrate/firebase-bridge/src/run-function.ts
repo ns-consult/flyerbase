@@ -17,6 +17,7 @@ const scheduleFired = "dev.flyerbase.schedule.v1.fired";
 const objectEvent = "dev.flyerbase.object.v1.";
 const taskDispatched = "dev.flyerbase.task.v1.dispatched";
 const topicPublished = "dev.flyerbase.topic.v1.published";
+const userEvents: Record<string, string> = { "user.create": "dev.flyerbase.auth.v1.userCreated", "user.delete": "dev.flyerbase.auth.v1.userDeleted" };
 const firestoreEvent = "google.cloud.firestore.document.v1.";
 const storageEvent = "google.cloud.storage.object.v1.";
 const messagePublished = "google.cloud.pubsub.topic.v1.messagePublished";
@@ -31,6 +32,9 @@ const documentKinds: Record<string, { name: string; takes: string[] }> = {
 
 /** The kinds of file functions. Flyerbase's events have the same names as Firebase's. */
 const objectKinds: Record<string, string> = { finalized: "onObjectFinalized", deleted: "onObjectDeleted" };
+
+/** The 1st generation's events of users, which have no counterpart in the 2nd. */
+export const firstUserEvent = "providers/firebase.auth/eventTypes/";
 
 /** Those that Flyerbase has no events for. */
 const noObjectKinds: Record<string, string> = { archived: "onObjectArchived", metadataUpdated: "onObjectMetadataUpdated" };
@@ -78,6 +82,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
     const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
     if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, endpoint!, kind, decodes);
     if (type === messagePublished) return onMessage(fn, first);
+    if (type.startsWith(firstUserEvent) && Object.hasOwn(userEvents, type.slice(firstUserEvent.length))) return onUser(fn, type.slice(firstUserEvent.length));
     const change = type.startsWith(storageEvent) ? type.slice(storageEvent.length) : "";
     if (Object.hasOwn(objectKinds, change)) return onObject(fn, change, first);
     if (Object.hasOwn(noObjectKinds, change)) {
@@ -86,7 +91,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, with onMessagePublished of firebase-functions/v2/pubsub, or with onCall of firebase-functions/v2/https, or with their like in firebase-functions/v1`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, with onMessagePublished of firebase-functions/v2/pubsub, or with onCall of firebase-functions/v2/https, or with their like or auth.user() in firebase-functions/v1`,
   );
 }
 
@@ -318,6 +323,42 @@ function toMessageEvent(e: CloudEvent) {
       // Each Function has a subscription of its own.
       subscription: `projects/${project}/subscriptions/${process.env.FLYERBASE_FUNCTION || topic}`,
     },
+  };
+}
+
+/** The names that Firebase has for the identity providers of its own, and for a phone number. */
+const providerIds: Record<string, string> = { "https://accounts.google.com": "google.com", "https://appleid.apple.com": "apple.com", phone: "phone" };
+
+/** A function of users, which gets a user's record. Of somebody who was deleted Flyerbase keeps the uid only (ADR-0014). */
+function onUser(fn: AnyFunction, kind: string): Runnable {
+  const name = kind === "user.create" ? "onCreate" : "onDelete";
+  return {
+    what: `auth.user().${name}`,
+    prepare(e) {
+      if (e.type !== userEvents[kind]) throw new BadEvent(`${name} doesn't take an event of type ${e.type}`);
+      const user = e.data as Data;
+      if (typeof user.uid !== "string" || e.subject !== `users/${user.uid}`) throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not that of the event's user: users/{uid}`);
+      return firstCall(fn, e, `google.firebase.auth.${kind}`, "firebaseauth.googleapis.com", `projects/${projectOf(e)}`, toUserRecord(user));
+    },
+  };
+}
+
+/** The user as Firebase's event has them. firebase-functions fills in what is missing. */
+function toUserRecord(user: Data): Data {
+  const { uid, email, emailVerified, displayName, disabled, roles, claims, createdAt, providers } = user;
+  const links = (Array.isArray(providers) ? providers : []).filter(isMap);
+  const phone = links.find((l) => l.issuer === "phone")?.sub;
+  const customClaims = { ...(isMap(claims) ? claims : {}), ...(Array.isArray(roles) && roles.length > 0 ? { roles } : {}) };
+  return {
+    uid,
+    ...(email ? { email } : {}),
+    ...(emailVerified ? { emailVerified } : {}),
+    ...(displayName ? { displayName } : {}),
+    ...(disabled ? { disabled } : {}),
+    ...(phone ? { phoneNumber: phone } : {}),
+    ...(Object.keys(customClaims).length > 0 ? { customClaims } : {}),
+    ...(typeof createdAt === "string" ? { metadata: { createdAt, lastSignedInAt: createdAt } } : {}),
+    providerData: links.map(({ issuer, sub }) => ({ providerId: providerIds[String(issuer)] ?? String(issuer), uid: sub })),
   };
 }
 

@@ -1250,7 +1250,7 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
   through the seam, is merged: links are added, and the export's profile,
   roles, claims and disabled flag win. Nothing is written for an unchanged
   user. Created users get `auth.v1.userCreated`, changed ones
-  `auth.v1.userUpdated`.
+  `auth.v1.userUpdated`. No [function for new users](functions.md#users) runs for them.
 - With `-keep-access`, the access of people who are here already stays as it
   is: whether they are blocked, their roles and their other claims. The rest is
   brought up to date as without it, and people who are new come in as the
