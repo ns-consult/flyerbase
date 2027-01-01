@@ -42,12 +42,64 @@ type HookRequest struct {
 	SignIn *SignIn `json:"signIn,omitempty"`
 }
 
-// HookResponse is an optional answer. Roles and Claims, when present, replace
-// the user's stored roles and custom claims (Firebase's customClaims).
+// HookResponse is an optional answer. Roles and Claims, when one is present,
+// replace the user's stored roles and custom claims (Firebase's customClaims).
 type HookResponse struct {
 	Deny   string         `json:"deny,omitempty"`
 	Roles  []string       `json:"roles,omitempty"`
 	Claims map[string]any `json:"claims,omitempty"`
+	// DisplayName replaces the user's name, and later sign-ins leave it.
+	DisplayName *string `json:"displayName,omitempty"`
+	// EmailVerified says that the address is the user's. False changes nothing:
+	// what a provider has confirmed stays.
+	EmailVerified bool `json:"emailVerified,omitempty"`
+	// Disabled blocks the user from now on, or lets them in again.
+	Disabled *bool `json:"disabled,omitempty"`
+	// SessionClaims are in the claims of this sign-in's tokens, also refreshed
+	// ones, and not in the user's record. Only beforeUserSignedIn has them.
+	SessionClaims map[string]any `json:"sessionClaims,omitempty"`
+}
+
+// maxSessionClaims is how long a sign-in's own claims can be as JSON, in bytes.
+// They are in two tokens, and a token is in a header.
+const maxSessionClaims = 2048
+
+// check refuses what the hook can't say.
+func (r *HookResponse) check(hook string) error {
+	if len(r.SessionClaims) == 0 {
+		return nil
+	}
+	if hook != BeforeUserSignedIn {
+		return fmt.Errorf("sessionClaims are for %s", BeforeUserSignedIn)
+	}
+	if b, err := json.Marshal(r.SessionClaims); err != nil || len(b) > maxSessionClaims {
+		return fmt.Errorf("sessionClaims are over %d bytes", maxSessionClaims)
+	}
+	return nil
+}
+
+// applyTo changes u as the hook says.
+func (r *HookResponse) applyTo(u *User) {
+	if r == nil {
+		return
+	}
+	if r.Roles != nil || r.Claims != nil {
+		u.Roles, u.Custom = r.Roles, r.Claims
+	}
+	if r.DisplayName != nil {
+		u.DisplayName, u.DisplayNameFrom = *r.DisplayName, nil
+	}
+	if r.EmailVerified && u.Email != "" {
+		u.EmailVerified = true
+	}
+	if r.Disabled != nil {
+		u.Disabled = *r.Disabled
+	}
+}
+
+// changes reports whether applyTo can change a user.
+func (r *HookResponse) changes() bool {
+	return r != nil && (r.Roles != nil || r.Claims != nil || r.DisplayName != nil || r.EmailVerified || r.Disabled != nil)
 }
 
 // Call runs a hook. It returns nil, nil when no hook is configured.
@@ -91,6 +143,9 @@ func (h *Hooks) Call(ctx context.Context, req HookRequest) (*HookResponse, error
 	}
 	if out.Deny != "" {
 		return nil, fmt.Errorf("%w: %s", ErrHookDenied, out.Deny)
+	}
+	if err := out.check(req.Hook); err != nil {
+		return nil, fmt.Errorf("%w: %s: bad response: %w", ErrHookDenied, req.Hook, err)
 	}
 	return &out, nil
 }

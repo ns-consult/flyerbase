@@ -26,7 +26,7 @@ token signed with it has expired.
 | `email`, `email_verified`, `name`, `phone_number` | Users: what the [user record](#identity-events) says. `email_verified` is always there. |
 | `sign_in_provider` | Users: how they [signed in](#facts-about-the-user). |
 | `sign_in_sub`, `sign_in_attributes` | Users: who they are at the provider, and [what it said of them](#which-provider-somebody-came-through). |
-| `claims` | Custom claims from blocking hooks. Rules may read them. |
+| `claims` | Custom claims from blocking hooks, those of the user and those of this sign-in. Rules may read them. |
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
 | `obo_email_verified` | `email_verified` of that user. |
@@ -956,6 +956,17 @@ any other `signIn.provider` for their addresses.
 A 2xx with an empty body allows. A 2xx with `{"roles": [...], "claims": {...}}`
 allows and stores those on the user. `{"deny": "reason"}`, any other status, a
 timeout (2 s by default) or a bad body blocks with 403.
+
+| Field of the answer | What it does |
+|---|---|
+| `roles`, `claims` | Replace the user's roles and custom claims, both of them if one is there. |
+| `sessionClaims` | Claims of this sign-in only, at most 2 KiB as JSON. They are among the `claims` of its tokens, also refreshed ones, in place of a user's claim with the same name, and not in the user's record. Only for `beforeUserSignedIn`. |
+| `displayName` | The user's name. Later sign-ins leave it as it is. |
+| `emailVerified` | `true` says that the address is the user's. |
+| `disabled` | `true` blocks the user from now on, this sign-in too. |
+
+A Firebase function made with `beforeUserCreated` or `beforeUserSignedIn`
+[runs as such a hook unchanged](../migrate/firebase-bridge/README.md#run-a-blocking-function).
 
 | Hook | Runs |
 |---|---|

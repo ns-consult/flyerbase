@@ -311,6 +311,19 @@ func (d *Directory) SetClaims(ctx context.Context, uid string, roles []string, c
 	return u, d.put(ctx, event.UserUpdated, u, seq, by)
 }
 
+// applyHook stores what a blocking hook changes of a user, if it changes them.
+func (d *Directory) applyHook(ctx context.Context, uid string, res *HookResponse, by event.Origin) (*User, error) {
+	u, seq, err := d.get(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	was := *u
+	if res.applyTo(u); sameUser(&was, u) {
+		return u, nil
+	}
+	return u, d.put(ctx, event.UserUpdated, u, seq, by)
+}
+
 // SetDisabled disables or enables a user. Services following the identity
 // stream (internal/liveauth) refuse a disabled user's tokens within seconds.
 func (d *Directory) SetDisabled(ctx context.Context, uid string, disabled bool, by event.Origin) (*User, error) {

@@ -8,6 +8,7 @@ export interface Endpoint {
   platform?: string;
   eventTrigger?: { eventType: string; eventFilters?: Record<string, unknown>; eventFilterPathPatterns?: Record<string, unknown>; retry?: unknown };
   scheduleTrigger?: Record<string, unknown>;
+  blockingTrigger?: { eventType: string; options?: Record<string, unknown> };
   [key: string]: unknown;
 }
 
@@ -21,6 +22,8 @@ const secondNames: Record<string, string> = {
   "google.storage.object.delete": "google.cloud.storage.object.v1.deleted",
   "google.storage.object.archive": "google.cloud.storage.object.v1.archived",
   "google.storage.object.metadataUpdate": "google.cloud.storage.object.v1.metadataUpdated",
+  "providers/firebase.auth/eventTypes/user.create": "google.firebase.auth.user.v2.created",
+  "providers/firebase.auth/eventTypes/user.delete": "google.firebase.auth.user.v2.deleted",
   "google.pubsub.topic.publish": "google.cloud.pubsub.topic.v1.messagePublished",
 };
 

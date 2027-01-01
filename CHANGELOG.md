@@ -150,6 +150,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A `Function` can start when somebody signs up or is deleted (`trigger.user`), but not for users who
   are imported. The bridge kit runs and deploys `auth.user().onCreate` and `onDelete` on it
   ([Users](docs/functions.md#users)).
+- The bridge kit runs and deploys blocking functions (`beforeUserCreated`, `beforeUserSignedIn`) as
+  hooks of the Auth API. A hook can also set the user's name, block them, and give claims for one
+  session ([Run a blocking function](migrate/firebase-bridge/README.md#run-a-blocking-function)).
 - A site's rewrite to a function takes the function's name on Firebase, and the form with
   `functionId`, so that `firebase.json` stays as it is.
 - A public function can have the name that its callers know, such as `placeOrder` (`http.name`).

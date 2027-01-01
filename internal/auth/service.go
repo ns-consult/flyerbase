@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -131,9 +132,7 @@ func (s *Service) signIn(ctx context.Context, idpToken, provider string) (*Token
 		if herr != nil {
 			return nil, herr
 		}
-		if res != nil {
-			u.Roles, u.Custom = res.Roles, res.Claims
-		}
+		res.applyTo(u)
 		if err := s.Dir.Create(ctx, u, s.origin(event.AuthUser, u.UID)); err != nil {
 			if !errors.Is(err, ErrAlreadyInUse) {
 				return nil, err
@@ -171,9 +170,7 @@ func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link P
 	if err != nil {
 		return nil, err
 	}
-	if res != nil {
-		u.Roles, u.Custom = res.Roles, res.Claims
-	}
+	res.applyTo(u)
 	return s.Dir.CreateWithUID(ctx, u, s.origin(at, u.UID))
 }
 
@@ -205,8 +202,8 @@ func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*T
 		if herr != nil {
 			return nil, herr
 		}
-		if res != nil {
-			if cur, err = s.Dir.SetClaims(ctx, cur.UID, res.Roles, res.Claims, s.origin(event.AuthSystem, "auth")); err != nil {
+		if res.changes() {
+			if cur, err = s.Dir.applyHook(ctx, cur.UID, res, s.origin(event.AuthSystem, "auth")); err != nil {
 				return nil, err
 			}
 		}
@@ -235,10 +232,16 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink, c *
 	if err != nil {
 		return nil, err
 	}
-	if res != nil && (res.Roles != nil || res.Claims != nil) {
-		if u, err = s.Dir.SetClaims(ctx, u.UID, res.Roles, res.Claims, s.origin(event.AuthSystem, "auth")); err != nil {
+	if res.changes() {
+		if u, err = s.Dir.applyHook(ctx, u.UID, res, s.origin(event.AuthSystem, "auth")); err != nil {
 			return nil, err
 		}
+		if u.Disabled {
+			return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+		}
+	}
+	if res != nil {
+		in.session = res.SessionClaims
 	}
 	now := s.Issuer.now()
 	tok, err := s.userToken(u, now, in)
@@ -312,6 +315,13 @@ func (s *Service) userToken(u *User, authTime time.Time, in SignIn) (*Token, err
 	in = in.forToken()
 	c.profile(u, in.Provider)
 	c.SignInSubject, c.SignInAttributes, c.SignInAttributesLeftOut = in.Subject, in.Attributes, in.leftOut
+	if len(in.session) > 0 {
+		c.Custom = maps.Clone(u.Custom)
+		if c.Custom == nil {
+			c.Custom = map[string]any{}
+		}
+		maps.Copy(c.Custom, in.session)
+	}
 	c.signedInAt(authTime)
 	tok, exp, err := s.Issuer.Mint(c)
 	if err != nil {
