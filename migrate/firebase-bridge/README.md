@@ -1138,6 +1138,44 @@ if (user.admin) console.log(user.uid, user.email);
 - It doesn't know whether somebody was disabled or signed out since. `verifyIdToken(token, true)`, which
   asks for that, is an error: [ask the Auth API](../../docs/auth-api.md#checking-a-token-in-your-own-server).
 
+#### Look after users from server code
+
+`getAuth()` of `firebase-admin/auth` goes on changing the users of the Firebase project. Once people sign in through
+Flyerbase, nobody notices what it changes there. Import the kit's in its place, which calls the
+[Auth API](../../docs/auth-api.md#managing-users-from-a-server):
+
+```ts
+import { getAuth } from "@flyerbase/firebase-bridge/auth";
+
+const user = await getAuth().getUserByEmail("ann@example.com");
+await getAuth().setCustomUserClaims(user.uid, { ...user.customClaims, plan: "pro" });
+```
+
+These calls take and answer what Firebase's do, with its error codes, such as `auth/user-not-found`:
+`getUser`, `getUserByEmail`, `getUsers`, `listUsers`, `createUser`, `updateUser`, `deleteUser`, `deleteUsers`,
+`setCustomUserClaims`, `revokeRefreshTokens`, `generateSignInWithEmailLink`, `generatePasswordResetLink` and `verifyIdToken`.
+
+It needs `FLYERBASE_AUTH_URL`, the address of the Auth API, and calls it with the function's own token. Give that
+identity the role `admin` in the Auth API's [config](../../docs/auth-api.md#config), and only to functions that need it:
+
+```json
+{"name": "members", "workload": "system:serviceaccount:acme:members", "roles": ["admin"]}
+```
+
+`members` is the function's `serviceAccountName` here. In another server make a `new Auth({ url, token })`, where `token`
+is a function that gives an admin workload's token.
+
+What differs:
+
+- **Roles.** A user of Flyerbase has `roles` beside the claims. `user.roles` shows them, and `setCustomUserClaims` leaves them alone.
+- **`phoneNumber`, `photoURL`, `multiFactor` and `providerToLink`** in `createUser` or `updateUser` are an error, since the
+  Auth API can't set them. Nor is there `importUsers`, `getUserByPhoneNumber` or `createSessionCookie`.
+- **`createCustomToken`** is an error, since no client can sign in with one. `mintToken(uid, { claims })` gives
+  [the user's token itself](../../docs/auth-api.md#tokens-that-a-server-mints), which lasts 15 minutes at most.
+- **`metadata.lastSignInTime`** is always `null`, and `providerId` is the provider's issuer, but for `google.com` and `apple.com`.
+- **`updateUser` with `disabled` and something else** is two changes, and `deleteUsers` deletes one after the other.
+- **Passwords** need [the Auth API's own](../../docs/auth-api.md#email-and-password) to be on.
+
 ### All functions of an app in one program
 
 `run-app-main.js` serves all `onCall` and `onRequest` functions of an app at once, each at `/{name}`. The Environment
