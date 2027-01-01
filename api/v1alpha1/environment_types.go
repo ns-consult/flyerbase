@@ -157,6 +157,28 @@ type EnvironmentApp struct {
 	// +kubebuilder:validation:MaxLength=100000
 	// +optional
 	Indexes string `json:"indexes,omitempty"`
+
+	// Functions are its onCall and onRequest functions. They run in a sandbox of
+	// their own and are served at /functions/{name} of the app's address.
+	// +optional
+	Functions *EnvironmentFunctions `json:"functions,omitempty"`
+}
+
+// EnvironmentFunctions is the code of an app, as flyerbase deploy bundles it.
+// Each secret of the app is in its environment.
+type EnvironmentFunctions struct {
+	// Bundle is one CommonJS file with all that the functions need, packed with
+	// gzip.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=700000
+	Bundle []byte `json:"bundle"`
+
+	// Env are its variables. They aren't secret: whoever may read the app reads
+	// them too.
+	// +kubebuilder:validation:MaxProperties=100
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]*$') && size(k) <= 200 && size(self[k]) <= 10000)",message="variables have names of letters, digits and _, and values of at most 10,000 characters"
+	// +optional
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // EnvironmentUsage is what an environment used in a calendar month.

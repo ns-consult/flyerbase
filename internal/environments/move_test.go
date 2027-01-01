@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/fnsecrets"
 	"github.com/ns-consult/flyerbase/internal/statebackup"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
@@ -36,6 +39,8 @@ func TestMove(t *testing.T) {
 	create(t, c, p)
 	env := environment(name, "prod")
 	env.Spec.App = appSpec()
+	env.Spec.App.Indexes = `{"indexes": []}`
+	env.Spec.App.Functions = &v1alpha1.EnvironmentFunctions{Bundle: []byte("gz"), Env: map[string]string{"PRICE": "5"}}
 	create(t, c, env)
 	m := &Mover{Client: c, NATSURL: url, Say: t.Logf}
 	if err := m.until(ctx, env, v1alpha1.ConditionInstalled); err != nil {
@@ -61,6 +66,10 @@ func TestMove(t *testing.T) {
 		return string(s.Data["key.pem"])
 	}
 	oldKey := key(c)
+	store := fnsecrets.Store{Client: c, Namespace: ns, Codebase: AppCodebase}
+	if _, err := store.Set(ctx, "STRIPE", []byte("sk_live_hunter2")); err != nil {
+		t.Fatal(err)
+	}
 
 	// Who may export, and who may not.
 	create(t, c, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "export"}, Rules: []rbacv1.PolicyRule{
@@ -116,6 +125,9 @@ func TestMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if raw, _ := json.Marshal(f.App); !slices.Equal(f.App.Secrets, []string{"STRIPE"}) || bytes.Contains(file, []byte("hunter2")) || bytes.Contains(raw, []byte("hunter2")) {
+		t.Errorf("secrets in the file: %v", f.App.Secrets)
+	}
 	if _, err := m.Import(ctx, f); err == nil || !strings.Contains(err.Error(), "runs here already") {
 		t.Errorf("import over a running app: %v", err)
 	}
@@ -130,7 +142,8 @@ func TestMove(t *testing.T) {
 	if got := key(there); got != oldKey {
 		t.Error("the app signs with another key, so nobody's sign-in counts there")
 	}
-	if moved.Spec.App.Rules["r.cedar"] != appPolicy || moved.Spec.App.Types["items"] != "Item" {
+	if moved.Spec.App.Rules["r.cedar"] != appPolicy || moved.Spec.App.Types["items"] != "Item" || moved.Spec.App.Indexes == "" ||
+		moved.Spec.App.Functions == nil || string(moved.Spec.App.Functions.Bundle) != "gz" || moved.Spec.App.Functions.Env["PRICE"] != "5" {
 		t.Errorf("the app is %+v", moved.Spec.App)
 	}
 	var theirs v1alpha1.Project

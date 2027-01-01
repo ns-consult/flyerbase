@@ -167,6 +167,24 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// Only an app that has functions has them at /functions/.
+func TestFunctionRoutes(t *testing.T) {
+	env := environment("shop", "prod")
+	env.Spec.App = &v1alpha1.EnvironmentApp{Functions: &v1alpha1.EnvironmentFunctions{Bundle: []byte("x")}}
+	c := newCluster(t, DefaultLimits(), env, environment("plain", "prod"))
+	c.noRule.Store(true) // they don't ask the rules
+	for _, tt := range []struct{ host, path, want string }{
+		{"shop.apps.test", "/functions/pay/a%2Fb?x=1", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay/a%2Fb?x=1 "},
+		{"shop.apps.test", "/functions/pay", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay "},
+		{"shop.apps.test", "/functions", "flyerbase-hosting.fb-shop-prod.svc.cluster.local.:8080 /functions "},
+		{"plain.apps.test", "/functions/pay", "flyerbase-hosting.fb-plain-prod.svc.cluster.local.:8080 /functions/pay "},
+	} {
+		if status, body := c.request(t, "GET", tt.host, tt.path, nil); status != 200 || !strings.HasPrefix(body, tt.want) {
+			t.Errorf("%s%s: %d %s, want %s", tt.host, tt.path, status, body, tt.want)
+		}
+	}
+}
+
 func TestWake(t *testing.T) {
 	c := newCluster(t, DefaultLimits(), environment("shop", "prod", asleep(v1alpha1.ReasonIdle)), environment("off", "prod", asleep(v1alpha1.ReasonPaused)),
 		environment("spent", "prod", asleep(v1alpha1.ReasonAwakeHoursUsed)))

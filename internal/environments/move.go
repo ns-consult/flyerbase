@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -18,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/fnsecrets"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/statebackup"
 )
@@ -72,13 +75,19 @@ func (m *Mover) Export(ctx context.Context, env string, w io.Writer) error {
 	if err := m.Get(ctx, client.ObjectKey{Namespace: e.Status.Namespace, Name: SigningKeySecret}, &key); err != nil {
 		return err
 	}
+	store := fnsecrets.Store{Client: m.Client, Namespace: e.Status.Namespace, Codebase: AppCodebase}
+	secrets, err := store.Read(ctx)
+	if err != nil && !apierrors.IsForbidden(err) { // without deploy/environments/secrets there are none
+		return err
+	}
 	js, done, err := m.connect(ctx, e.Status.Namespace)
 	if err != nil {
 		return err
 	}
 	defer done()
 	return statebackup.WriteFile(ctx, js, statebackup.App{Project: e.Spec.Project, Env: e.Spec.Environment, Name: p.Spec.DisplayName,
-		Rules: e.Spec.App.Rules, Types: e.Spec.App.Types, SigningKey: key.Data["key.pem"]}, w)
+		Rules: e.Spec.App.Rules, Types: e.Spec.App.Types, Indexes: e.Spec.App.Indexes, Functions: e.Spec.App.Functions,
+		Secrets: slices.Sorted(maps.Keys(secrets.Data)), SigningKey: key.Data["key.pem"]}, w)
 }
 
 // Import makes the environment that f holds, with its data, and starts it. Run again
@@ -131,9 +140,12 @@ func (m *Mover) Import(ctx context.Context, f *statebackup.File) (*v1alpha1.Envi
 	}
 	m.Say("starting the app")
 	before := client.MergeFrom(env.DeepCopy())
-	env.Spec.App = &v1alpha1.EnvironmentApp{Rules: maps.Clone(app.Rules), Types: maps.Clone(app.Types)}
+	env.Spec.App = &v1alpha1.EnvironmentApp{Rules: maps.Clone(app.Rules), Types: maps.Clone(app.Types), Indexes: app.Indexes, Functions: app.Functions.DeepCopy()}
 	if err := m.Patch(ctx, env, before); err != nil {
 		return nil, err
+	}
+	if len(app.Secrets) > 0 {
+		m.Say("the file has no secrets, so its functions lack them until you set them again: %s", strings.Join(app.Secrets, ", "))
 	}
 	return env, m.until(ctx, env, v1alpha1.ConditionInstalled)
 }

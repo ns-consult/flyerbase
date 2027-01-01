@@ -1,0 +1,48 @@
+// Runs the functions of an app from one file, as flyerbase deploy bundles it:
+//
+//   node dist/src/run-app-main.js /bundle/functions.cjs.gz
+//
+// It listens on $PORT (default 8080), with each function at /{name}. What is in the
+// environment is the app's: its variables and its secrets. See ADR-0025.
+
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { loadApp } from "./load-app.js";
+import { appServer } from "./run-app.js";
+import { hideTokens, readCheckedTokens } from "./run-callable.js";
+
+const [path] = process.argv.slice(2);
+if (!path) {
+  console.error("usage: node dist/src/run-app-main.js <bundle.cjs.gz>");
+  process.exit(1);
+}
+/** What a bundle may have when it is unpacked. */
+const maxOutputLength = 32 << 20;
+
+hideTokens();
+readCheckedTokens(); // onCall functions get only tokens that were checked; nothing else reads them
+let app: Record<string, unknown> = {};
+let broken: string | undefined;
+try {
+  const file = join(mkdtempSync(join(tmpdir(), "app-")), "functions.cjs");
+  writeFileSync(file, gunzipSync(readFileSync(path), { maxOutputLength }));
+  app = await loadApp(file);
+} catch (err) {
+  broken = "it doesn't load";
+  console.error("the functions can't be loaded:", err);
+}
+// A promise that nobody waits for ends a process of Node. One function's slip isn't to stop the others.
+process.on("unhandledRejection", (err) => console.error("a promise failed and nothing handled it:", err));
+
+const timeout = Number(process.env.FLYERBASE_FUNCTION_TIMEOUT_SECONDS || 60) * 1000;
+const { server, served, notes } = appServer(app, { env: process.env, timeout, broken });
+for (const n of notes) console.error(`note: ${n}`);
+server.on("error", (err) => {
+  console.error("can't listen:", err);
+  process.exit(1);
+});
+server.listen(Number(process.env.PORT || 8080), () => console.log(`functions: ${served.join(", ") || "none"}`));
+// What a function has begun, it finishes.
+process.once("SIGTERM", () => server.close(() => process.exit(0)));

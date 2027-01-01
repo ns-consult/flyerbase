@@ -137,7 +137,16 @@ func service(path string) (host, rest string) {
 	return "flyerbase-hosting:8080", path
 }
 
-type target struct{ host, path string }
+// functionsPath is where an app has its functions.
+const functionsPath = "/functions"
+
+// functionsTimeout is a little more than what the functions' own server gives one.
+const functionsTimeout = 65 * time.Second
+
+type target struct {
+	host, path string
+	strip      string // what path lacks of the request's
+}
 
 type targetKey struct{}
 
@@ -154,7 +163,7 @@ func (s *Server) init() {
 				t := r.In.Context().Value(targetKey{}).(target)
 				r.Out.URL.Scheme, r.Out.URL.Host = "http", t.host
 				if t.path != r.In.URL.Path {
-					r.Out.URL.Path, r.Out.URL.RawPath = t.path, strings.TrimPrefix(r.In.URL.RawPath, "/auth")
+					r.Out.URL.Path, r.Out.URL.RawPath = t.path, strings.TrimPrefix(r.In.URL.RawPath, t.strip)
 				}
 				r.Out.Host = r.In.Host
 				// The gateway in front has set these, and the services take
@@ -247,8 +256,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.touch(r.Context(), env, a, awake)
 
 	host, path := service(r.URL.Path)
+	strip := "/auth"
+	if app := env.Spec.App; app != nil && app.Functions != nil && strings.HasPrefix(r.URL.Path, functionsPath+"/") {
+		host, path, strip = "flyerbase-app-functions:8080", strings.TrimPrefix(r.URL.Path, functionsPath), functionsPath
+	}
 	name, port, _ := strings.Cut(host, ":")
-	t := target{host: name + "." + subject.Account(env.Spec.Project, env.Spec.Environment) + ".svc.cluster.local.:" + port, path: path}
+	t := target{host: name + "." + subject.Account(env.Spec.Project, env.Spec.Environment) + ".svc.cluster.local.:" + port, path: path, strip: strip}
 	// A person gets a page while the app starts. Anything else waits.
 	if navigation(r) && !s.up(r.Context(), t.host) {
 		if awake != nil && awake.Reason == v1alpha1.ReasonClusterBusy {
@@ -258,13 +271,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, r, http.StatusServiceUnavailable, "Waking up", "Nobody has used this app for a while. It starts in a few seconds.", 1)
 		return
 	}
-	if name != "flyerbase-hosting" && name != "flyerbase-auth" {
+	if name != "flyerbase-hosting" && name != "flyerbase-auth" && strip != functionsPath {
 		s.awaitRules(r.Context(), a, strings.Replace(t.host, name, "flyerbase-rules", 1), awake != nil && awake.Status == metav1.ConditionFalse)
 	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, s.Limits.Body)
 	}
 	ctx := context.WithValue(r.Context(), targetKey{}, t)
+	if strip == functionsPath {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, functionsTimeout)
+		defer cancel()
+	}
 	s.proxy.ServeHTTP(&counted{ResponseWriter: w, app: a}, r.WithContext(ctx))
 }
 
