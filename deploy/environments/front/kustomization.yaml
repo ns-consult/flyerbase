@@ -16,4 +16,4 @@ patches:
 images:
   - name: flyerbase-front
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-front
-    digest: sha256:260f28cef13e1de9c978f8106b3c468216b54abd23ad3a624d83903ba6443d26
+    digest: sha256:cc6b624709107a1ea3ad68800d870bcda8b21e13bc3128a3675d6fb14d206294
