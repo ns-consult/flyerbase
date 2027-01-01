@@ -100,7 +100,7 @@ func TestTwoToolsAtOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "b"), b.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "-b", "main", filepath.Join(dir, "b"), filepath.Join(dir, "c")).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", filepath.Join(dir, "b"), filepath.Join(dir, "c")).CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
 	out, err := exec.CommandContext(ctx, "git", "-C", filepath.Join(dir, "c"), "log", "--format=%an|%s").Output()
