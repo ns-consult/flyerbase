@@ -125,10 +125,15 @@ func splitter(sep string) (*regexp.Regexp, error) {
 }
 
 // intOfText is int() of a text or of a part of it.
-func intOfText(s CalcStep, params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
-	v, found, _ := valueAt(*s.Part, params, op, looks)
+func intOfText(s CalcStep, params map[string]any, op Op, looks lookedUp) (any, bool) {
+	v, found, _ := valueAt(*s.Part, params, op, looks.docs)
 	if s.Part.Auth == "uid" {
 		v, found = op.UID, op.UID != ""
+	}
+	if s.Part != nil {
+		if typed, ok := typedAt(*s.Part, params, op, looks); ok {
+			v = typed
+		}
 	}
 	text, ok := v.(string)
 	if !found || !ok {
