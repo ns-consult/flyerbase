@@ -130,6 +130,11 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 			return fmt.Errorf("the answer has a file that isn't the app's: %q", name)
 		}
 	}
+	for _, name := range append(slices.Clone(changed), got.Removed...) {
+		if err := noLinks(root, name); err != nil {
+			return err
+		}
+	}
 	for _, name := range changed {
 		if err := errors.Join(root.MkdirAll(path.Dir(name), 0o755), root.WriteFile(name, got.Changed[name], 0o644)); err != nil {
 			return err
@@ -163,6 +168,26 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 	}
 	if got.Warning != "" {
 		return errors.New(onOneLine(got.Warning))
+	}
+	return nil
+}
+
+// noLinks refuses a name that is a link here, or below one. An os.Root keeps to its folder by
+// itself, but not in every sandbox: some versions of gVisor let it follow a link out.
+func noLinks(root *os.Root, name string) error {
+	for i, c := range name + "/" {
+		if c != '/' {
+			continue
+		}
+		dir := name[:i] // from the top, since what is below a link isn't this folder's
+		switch info, err := root.Lstat(dir); {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("the answer has the file %q, and here %s is a link", name, dir)
+		}
 	}
 	return nil
 }
