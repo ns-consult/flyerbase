@@ -721,6 +721,9 @@ func (p *parser) pathLit() Expr {
 			continue
 		}
 		start := p.pos
+		if strings.HasPrefix(p.src[p.pos:], "(default)") {
+			p.pos += len("(default)") // the name of the default database
+		}
 		for p.pos < len(p.src) && (isIdentChar(p.src[p.pos]) || strings.ContainsRune("-.~%", rune(p.src[p.pos]))) {
 			p.pos++
 		}

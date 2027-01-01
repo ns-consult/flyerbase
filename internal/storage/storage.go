@@ -773,10 +773,11 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 	res, folders := a.entities(name, size, ctype)
 	with["bucket"] = bucket
 	with["params"] = pathParams(a.Paths, name)
+	var lookup json.RawMessage
 	if a.Firebase != nil {
 		listing, _ := with["listing"].(bool)
 		action = firebaseMethod(action, listing)
-		ask := storagerules.Request{Bucket: bucket, Name: name, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx)}
+		ask := storagerules.Request{Bucket: bucket, Name: name, Method: action, Listing: listing, Auth: firebaseAuth(p), Time: a.now(ctx)}
 		if !listing { // Firebase lists a folder, not its files one by one
 			ask.Stored = stored
 		}
@@ -784,8 +785,13 @@ func (a *API) decide(ctx context.Context, p caller.Principal, bucket, action, na
 			ask.Incoming = fileFor(name, size, ctype)
 		}
 		with["matches"] = a.Firebase.Matches(ask)
+		// What looks up a document, the rules service works out: it reads the commit log.
+		var err error
+		if lookup, err = a.Firebase.Lookup(ask); err != nil {
+			return rules.Decision{}, err
+		}
 	}
-	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with})
+	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders, Context: with, Lookup: lookup})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrDenied, err)

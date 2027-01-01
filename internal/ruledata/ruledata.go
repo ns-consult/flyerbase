@@ -41,35 +41,52 @@ func (l Loader) Load(ctx context.Context, uid types.EntityUID) (*rules.Loaded, e
 	if !ok {
 		return nil, nil
 	}
+	data, typs, found, err := l.Document(ctx, coll+"/"+string(uid.ID))
+	if err != nil || !found {
+		return nil, err
+	}
+	return &rules.Loaded{
+		Attrs:   rules.WithDoubles(data, typs),
+		Types:   typs,
+		Parents: []types.EntityUID{types.NewEntityUID("Collection", types.String(coll))},
+	}, nil
+}
+
+// Document reads the document at path as it was committed last: its fields, the types
+// of those that aren't plain JSON, and whether it is there. A path that names no
+// document names none that is there. If the log can't answer, the error is
+// rules.ErrUnavailable.
+func (l Loader) Document(ctx context.Context, path string) (map[string]any, map[string]string, bool, error) {
+	if l.Log == nil && l.Shards == nil {
+		return nil, nil, false, fmt.Errorf("%w: no commit log to read %s from", rules.ErrUnavailable, path)
+	}
 	timeout := l.Timeout
 	if timeout == 0 {
 		timeout = 1500 * time.Millisecond
 	}
 	lctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	path := coll + "/" + string(uid.ID)
 	ev, _, found, err := l.latest(lctx, path)
 	if errors.Is(err, subject.ErrInvalid) {
-		return nil, nil // rules can put any text together; this names no document
+		return nil, nil, false, nil // rules can put any text together; this names no document
 	}
 	if err != nil {
 		if cause := ctx.Err(); cause != nil && !errors.Is(cause, context.DeadlineExceeded) {
-			return nil, cause // the caller went away
+			return nil, nil, false, cause // the caller went away
 		}
-		return nil, fmt.Errorf("%w: read %s from the commit log: %w", rules.ErrUnavailable, path, err)
+		return nil, nil, false, fmt.Errorf("%w: read %s from the commit log: %w", rules.ErrUnavailable, path, err)
 	}
 	if !found {
-		return nil, nil
+		return nil, nil, false, nil
 	}
 	d, err := ev.Document()
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	return &rules.Loaded{
-		Attrs:   rules.WithDoubles(d.New, d.Types),
-		Types:   d.Types,
-		Parents: []types.EntityUID{types.NewEntityUID("Collection", types.String(coll))},
-	}, nil
+	if d.New == nil {
+		return nil, nil, false, nil // it was deleted
+	}
+	return d.New, d.Types, true, nil
 }
 
 func (l Loader) latest(ctx context.Context, path string) (*event.Event, uint64, bool, error) {

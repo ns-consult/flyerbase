@@ -15,23 +15,29 @@ import (
 
 // Request is what the conditions of the rules can ask about.
 type Request struct {
-	Bucket, Name string
+	Bucket string `json:"bucket"`
+	Name   string `json:"name"`
+	// Method is get, list, create, update or delete: a condition that looks up a
+	// document is worked out only for the methods of its allow statement.
+	Method string `json:"method,omitempty"`
 	// Listing says that the file is wanted for a listing: Firebase then knows its folder
 	// alone, so what needs the file's own name is a no.
-	Listing bool
+	Listing bool `json:"listing,omitempty"`
 	// Auth is request.auth: nil for a visitor, and else a map with uid and token.
-	Auth any
-	Time time.Time
+	Auth any       `json:"auth"`
+	Time time.Time `json:"time"`
 	// Stored is resource, the file that has the name, and Incoming is request.resource,
 	// the one that is to have it. Each is nil where there is none, and for a listing.
-	Stored, Incoming *File
+	Stored   *File `json:"stored,omitempty"`
+	Incoming *File `json:"incoming,omitempty"`
 }
 
 // File is what the conditions can ask of a file. Two that are alike are still two: Firebase
 // also compares what isn't here, such as when they were made.
 type File struct {
-	Size              int64
-	ContentType, Name string
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType"`
+	Name        string `json:"name"`
 }
 
 // field is a field of a file, or false for one that isn't known here.
@@ -86,6 +92,8 @@ type evaluation struct {
 	parts []string // of the pattern
 	path  []string // of the file
 	steps int
+	// docs are the documents that the rules service reads for the request, or nil.
+	docs *documents
 }
 
 // holds says whether the condition is a yes for a file that its pattern covers.
@@ -161,6 +169,8 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 		return negate(v)
 	case "&&", "||":
 		return e.either(n, f)
+	case opGet, opExists:
+		return e.lookUp(n, f)
 	}
 	xs, err := e.values(n.X, f)
 	if err != nil {
@@ -179,6 +189,13 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 			if v, ok := of.field(n.Text); ok {
 				return v, nil
 			}
+		case *resourceDoc:
+			switch n.Text {
+			case "data":
+				return of.data, nil
+			case "id":
+				return of.id, nil
+			}
 		}
 	case "date":
 		return date(xs)
@@ -194,13 +211,17 @@ func (e *evaluation) value(n *node, f *frame) (any, error) {
 		return upperText(xs[0])
 	case "at":
 		return atIndex(xs[0], n.N)
-	case "==":
-		return equal(xs[0], xs[1]), nil
-	case "!=":
-		return !equal(xs[0], xs[1]), nil
+	case "==", "!=":
+		if err := e.comparable(n, f, xs[0], xs[1]); err != nil {
+			return nil, err
+		}
+		return equal(xs[0], xs[1]) == (n.Op == "=="), nil
 	case "<", "<=", ">", ">=":
 		return ordered(n.Op, xs[0], xs[1])
 	case "in":
+		if hidden(xs[0]) {
+			return nil, errNoValue
+		}
 		return contained(xs[0], xs[1])
 	case "+", "-", "*", "%":
 		return arithmetic(n.Op, xs[0], xs[1])
@@ -223,6 +244,11 @@ func (e *evaluation) either(n *node, f *frame) (any, error) {
 }
 
 func (e *evaluation) call(n *node, f *frame) (any, error) {
+	return e.value(e.c.Funcs[n.N].Return, e.frameOf(n, f))
+}
+
+// frameOf is the frame of the function that n calls, whose arguments are worked out in f.
+func (e *evaluation) frameOf(n *node, f *frame) *frame {
 	fn := e.c.Funcs[n.N]
 	in := &frame{}
 	for _, x := range n.X {
@@ -231,7 +257,7 @@ func (e *evaluation) call(n *node, f *frame) (any, error) {
 	for _, x := range fn.Lets {
 		in.lets = append(in.lets, &lazy{n: x, in: in})
 	}
-	return e.value(fn.Return, in)
+	return in
 }
 
 func (e *evaluation) force(l *lazy) (any, error) {
@@ -243,8 +269,11 @@ func (e *evaluation) force(l *lazy) (any, error) {
 }
 
 // part is what the i-th part of the pattern stands for in the file's path.
-func (e *evaluation) part(i int) (any, error) {
-	if e.req.Listing && i == len(e.parts)-1 {
+func (e *evaluation) part(i int) (any, error) { return e.partOf(i, false) }
+
+// partOf is part, and with named also where the request is for a listing.
+func (e *evaluation) partOf(i int, named bool) (any, error) {
+	if e.req.Listing && !named && i == len(e.parts)-1 {
 		return nil, errNoValue
 	}
 	first := slices.IndexFunc(e.parts, isMany)

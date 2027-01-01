@@ -26,6 +26,8 @@ type matched struct {
 	*condition
 	parts []string // of its pattern
 	key   string
+	// looks says that it looks up documents: the rules service works it out (Resolve).
+	looks bool
 }
 
 // Load reads the match statements of the ruleset in dir. A directory without a
@@ -35,6 +37,19 @@ func Load(dir string) (*Matcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no imported ruleset in %s: %w", dir, err)
 	}
+	return fromManifest(m, dir)
+}
+
+// FromManifest reads the match statements of a ruleset's paths.json.
+func FromManifest(data []byte) (*Matcher, error) {
+	var m firestore.Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("the ruleset's %s: %w", firestore.ManifestFile, err)
+	}
+	return fromManifest(&m, "the ruleset")
+}
+
+func fromManifest(m *firestore.Manifest, dir string) (*Matcher, error) {
 	if m.Service != firestore.StorageService {
 		return nil, fmt.Errorf("the ruleset in %s isn't one for files: `flyerbase rules import` makes one of a storage.rules file", dir)
 	}
@@ -52,7 +67,7 @@ func Load(dir string) (*Matcher, error) {
 			if err := c.check(len(parts)); err != nil {
 				return nil, fmt.Errorf("the conditions of the ruleset in %s: %w", dir, err)
 			}
-			out.conditions = append(out.conditions, matched{c, parts, c.key()})
+			out.conditions = append(out.conditions, matched{c, parts, c.key(), c.looksUp()})
 		}
 	}
 	return out, nil
@@ -60,9 +75,10 @@ func Load(dir string) (*Matcher, error) {
 
 // Matches are the patterns that cover a file, for context.matches, and of those that have
 // a condition the ones where it holds. The policies name a pattern by its whole text and a
-// condition by its digest, so one of another version of the rules fits none of them.
+// condition by its digest, so one of another version of the rules fits none of them. A
+// condition that looks up documents isn't among them: see Lookup.
 func (m *Matcher) Matches(r Request) []any {
-	path := append([]string{"b", r.Bucket, "o"}, strings.Split(r.Name, "/")...)
+	path := r.path()
 	out := []any{}
 	for i, p := range m.parts {
 		if fits(p, path) {
@@ -70,7 +86,7 @@ func (m *Matcher) Matches(r Request) []any {
 		}
 	}
 	for _, c := range m.conditions {
-		if fits(c.parts, path) && c.holds(c.parts, path, r) {
+		if !c.looks && fits(c.parts, path) && c.holds(c.parts, path, r) {
 			out = append(out, c.key)
 		}
 	}
