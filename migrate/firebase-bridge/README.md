@@ -1012,8 +1012,9 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
   refuses the call, and any other is called without `request.app`, as on Cloud Functions.
   Without the variable nobody checks them: `request.app` stays empty, and a function
   with `enforceAppCheck` refuses every call.
-- A custom claim of a caller who signed in with Flyerbase is in `request.auth.token.claims`, and not at the
-  top as in [Firebase's tokens](../../docs/auth-api.md#facts-about-the-user).
+- For a caller who signed in with Flyerbase, `request.auth.token` has custom claims at the top and
+  `firebase.sign_in_provider`, [as Firebase has them](../../docs/auth-api.md#facts-about-the-user). So
+  `request.auth.rawToken` isn't the caller's token. That is in `request.rawRequest.headers.authorization`.
 - `consumeAppCheckToken` doesn't work: `request.app.alreadyConsumed` is always `false`, so a
   function that counts on it isn't safe from a token that is sent twice.
 - `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so

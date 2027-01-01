@@ -6,12 +6,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { endpointOf } from "./endpoint.js";
-import { appCheckTokenCheck, BadToken, callerCheck, checkAt, NoKeys, type Check } from "./id-token.js";
+import { appCheckTokenCheck, asFirebases, BadToken, callerCheck, checkAt, NoKeys, type Check } from "./id-token.js";
 
 /** The request and the answer of express, as far as this reads them. */
 interface Request extends IncomingMessage {
   body?: unknown;
   rawBody?: Buffer;
+  header(name: string): string | undefined;
 }
 interface Response extends ServerResponse {
   status(code: number): this;
@@ -77,7 +78,11 @@ export function callServer(name: string, fn: Callable, env: NodeJS.ProcessEnv): 
       drop(req, dropped);
       const badBody = await new Promise<unknown>((resolve) => void json(req, res, resolve));
       if (req.method !== "OPTIONS") {
-        const no = await refusal(name, req, check);
+        const no = await refusal(name, req, async (token) => {
+          const claims = await check(token);
+          if (claims.iss === env.FLYERBASE_ISSUER && claims.kind === "user") readAsFirebases(req, claims);
+          return claims;
+        });
         if (no) return await refuse(fn, req, res, ...no);
       }
       // Nothing is looked at in a preflight, which has no token of its own.
@@ -124,6 +129,20 @@ function drop(req: Request, names: string[]): void {
   req.rawHeaders = req.rawHeaders.filter((_, i, all) => !names.includes(all[i - (i % 2)].toLowerCase()));
 }
 
+/**
+ * Has firebase-functions find a caller's custom claims and provider where Firebase
+ * has them. It makes request.auth of the header that it asks for, which then isn't
+ * the caller's token. Whoever asks after that gets the caller's.
+ */
+function readAsFirebases(req: Request, claims: Record<string, unknown>): void {
+  const payload = Buffer.from(JSON.stringify(asFirebases(claims))).toString("base64url");
+  req.header = (name) => {
+    if (name.toLowerCase() !== "authorization") return Object.getPrototypeOf(req).header.call(req, name);
+    delete (req as Partial<Request>).header;
+    return `Bearer checked.${payload}.`;
+  };
+}
+
 /** Why the function isn't called: undefined without a token, and with a good one. */
 async function refusal(name: string, req: Request, check: Check): Promise<[number, string, string] | undefined> {
   const authorization = req.headers.authorization;
@@ -155,6 +174,7 @@ async function refusal(name: string, req: Request, check: Check): Promise<[numbe
 async function refuse(fn: Callable, req: Request, res: Response, code: number, status: string, message: string): Promise<void> {
   const { write, end } = res;
   const streams = req.headers.accept === "text/event-stream";
+  delete (req as Partial<Request>).header; // readAsFirebases: what it has is no longer to count
   req.headers.authorization = "refused";
   req.body = { data: null };
   const answer = () => {

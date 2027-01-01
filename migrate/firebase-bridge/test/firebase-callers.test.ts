@@ -106,6 +106,36 @@ describe("an onCall function of an app that keeps Firebase Authentication", () =
   });
 });
 
+describe("an onCall function whose caller signed in with Flyerbase", () => {
+  const claims = () => ({ iss: at, aud: "fb", sub: "ana", kind: "user", exp: now() + 600, email: "ana@example.com", sign_in_provider: "google.com", claims: { admin: true, email: "x@example.com", sub: "x", uid: "x" } });
+  async function seen(body: string, t: string): Promise<{ status: number; auth?: { uid: string; token: Record<string, unknown> }; header?: string }> {
+    let got: { auth: { uid: string; token: Record<string, unknown> }; header: string } | undefined;
+    const s = callServer("f", onCall((r) => void (got = { auth: r.auth as never, header: r.rawRequest.header("Authorization")! })) as unknown as Callable, { FLYERBASE_ISSUER: at, FLYERBASE_AUDIENCE: "fb" });
+    servers.push(s);
+    const r = await fetch(await listen(s), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${t}` }, body });
+    return { status: r.status, ...got };
+  }
+
+  test("finds custom claims and the provider where Firebase has them, and the caller's own token", async () => {
+    const t = token(ours, claims());
+    const { auth, header } = await seen('{"data":{}}', t);
+    assert.deepEqual([auth!.uid, auth!.token.sub, auth!.token.user_id, auth!.token.admin, auth!.token.email], ["ana", "ana", "ana", true, "ana@example.com"]);
+    assert.deepEqual(auth!.token.firebase, { sign_in_provider: "google.com" });
+    assert.deepEqual(auth!.token.claims, claims().claims); // where they were before
+    assert.equal(header, `Bearer ${t}`);
+  });
+
+  test("isn't called with a body that can't be read, or by a token that isn't good", async () => {
+    assert.deepEqual(await seen("{", token(ours, claims())), { status: 400 });
+    assert.deepEqual(await seen('{"data":{}}', token(ours, { ...claims(), exp: now() - 60 })), { status: 401 });
+  });
+
+  test("leaves an agent's token as it is", async () => {
+    const { auth } = await seen('{"data":{}}', token(ours, { ...claims(), sub: "triage", kind: "agent" }));
+    assert.deepEqual([auth!.uid, auth!.token.admin, auth!.token.kind], ["triage", undefined, "agent"]);
+  });
+});
+
 describe("an onCall function of an app with App Check", () => {
   const env = () => ({ FLYERBASE_FIREBASE_APP_CHECK: "123456", FLYERBASE_FIREBASE_APP_CHECK_JWKS_URL: `${at}/apps` });
   const bad = () => ({

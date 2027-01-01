@@ -91,6 +91,21 @@ export function callerCheck(env: NodeJS.ProcessEnv, needs: string): Check {
   };
 }
 
+/**
+ * What a person's token of Flyerbase says, with its facts also where Firebase has
+ * them, as imported rules see it (firebaseToken in internal/caller). A custom claim
+ * never hides a fact.
+ */
+export function asFirebases(t: Record<string, unknown>): Record<string, unknown> {
+  const provider = t.sign_in_provider as string | undefined;
+  const firebase = provider && {
+    sign_in_provider: provider,
+    ...(t.sign_in_sub ? { identities: { [provider]: [t.sign_in_sub] } } : {}),
+    ...(t.sign_in_attributes ? { sign_in_attributes: t.sign_in_attributes } : {}),
+  };
+  return { ...(t.claims as object | undefined), ...t, ...(firebase ? { firebase } : {}), user_id: t.sub };
+}
+
 /** The issuer that a token names. Nothing of it is checked. */
 function issuerOf(token: string): unknown {
   try {
