@@ -11,7 +11,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { callsServer, commandOf } from "../src/emulate.js";
+import { callsServer, commandOf, watchCode } from "../src/emulate.js";
 import type { FunctionResource } from "../src/codebase.js";
 import { pg } from "./emulator.js";
 
@@ -63,10 +63,11 @@ function makeApp(js: string): string {
 describe("a whole codebase beside the emulator", { skip: pg && process.env.FLYERBASE_EMULATOR ? false : "FLYERBASE_TEST_PG and FLYERBASE_EMULATOR not set" }, () => {
   let child: ChildProcess;
   let out = "";
+  let app: string;
   const at: Record<string, string> = {};
   const tmp = mkdtempSync(path.join(tmpdir(), "emulate-"));
   before(async () => {
-    const app = makeApp(code);
+    app = makeApp(code);
     // What a real environment has must not be used here.
     writeFileSync(path.join(app, ".env"), "SHOP=real\nFLYERBASE_FIRESTORE_URL=https://shop.example.com\nFLYERBASE_AUTH_URL=https://shop.example.com/auth\nFLYERBASE_ISSUER=https://shop.example.com/auth\n");
     writeFileSync(path.join(app, ".env.local"), "SHOP=local\n");
@@ -134,6 +135,35 @@ describe("a whole codebase beside the emulator", { skip: pg && process.env.FLYER
     assert.equal(await seen("topic", ana), "hi");
   });
 
+  test("changed code runs, also after some that doesn't load", { timeout: 40_000 }, async () => {
+    const web = async (want: unknown) => {
+      for (let i = 0; ; i++) {
+        const got = await fetch(`${at.calls}/shop/us-central1/web`).then((r) => r.text(), String);
+        if (got === want) return;
+        if (i > 300) assert.fail(`${got}\n${out}`);
+        await sleep(50);
+      }
+    };
+    mkdirSync(path.join(app, "lib"));
+    writeFileSync(path.join(app, "lib/answer.js"), `module.exports = "one";`);
+    writeFileSync(path.join(app, "index.js"), `${code}\nconst answer = require("./lib/answer.js");\nexports.web = onRequest((_req, res) => void res.send(answer));`);
+    await web("one");
+    writeFileSync(path.join(app, "lib/answer.js"), `module.exports = ;`);
+    for (let i = 0; !/\[web\] ended \(1\)\. It starts again/.test(out); i++) {
+      assert.ok(i < 200, out);
+      await sleep(50);
+    }
+    writeFileSync(path.join(app, "lib/answer.js"), `module.exports = "two";`);
+    await web("two");
+    while (!/\[on-file\][^\n]* listens on port/.test(out.slice(out.lastIndexOf(" has changed: ")))) await sleep(50); // it may take longer than web
+    const bo = await signIn("bo");
+    await send("PUT", `${at.data}/v1/buckets/uploads/objects/b.txt`, bo, "hello");
+    for (let i = 0; (await seen("file", bo)) !== "uploads/b.txt"; i++) {
+      assert.ok(i < 100, out);
+      await sleep(50);
+    }
+  });
+
   test("it ends with everything it started", async () => {
     child.kill("SIGINT");
     assert.deepEqual(await once(child, "exit"), [0, null], out);
@@ -164,10 +194,34 @@ test("what can't be run is said", () => {
   assert.match(run(makeApp("exports.x = 1"), "--calls", "127.0.0.1:0"), /exports no functions/);
 });
 
+test("code is watched in folders old and new, and nothing else", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "watch-"));
+  for (const d of ["lib", "node_modules/a", ".git"]) mkdirSync(path.join(dir, d), { recursive: true });
+  const seen: string[] = [];
+  const w = watchCode(dir, (file) => void seen.push(path.relative(dir, file)));
+  const put = async (file: string) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), "x");
+    await sleep(450);
+    return seen.splice(0);
+  };
+  await sleep(50);
+  assert.deepEqual(await put("lib/a.js"), ["lib/a.js"]);
+  for (const f of ["node_modules/a/b.js", ".git/x.json", "lib/a.ts", "debug.log"]) assert.deepEqual(await put(f), [], f);
+  assert.deepEqual(await put("new/deep/b.mjs"), ["new/deep/b.mjs"]);
+  rmSync(path.join(dir, "lib"), { recursive: true });
+  await sleep(450);
+  seen.splice(0);
+  assert.deepEqual(await put("lib/c.cjs"), ["lib/c.cjs"]);
+  assert.deepEqual(await put("lib/c.cjs"), ["lib/c.cjs"]);
+  w.close();
+  assert.deepEqual(await put("lib/c.cjs"), []);
+});
+
 test("a function that hasn't started, or has ended, is no silence", async () => {
   const ports = mkdtempSync(path.join(tmpdir(), "ports-"));
   const fn = { metadata: { name: "a", annotations: {} }, spec: { http: { public: true }, args: ["dist/src/run-request-main.js", "/it's", "a"] } } as unknown as FunctionResource;
-  assert.match(commandOf(fn, { kit: "/k", folder: "/it's", ports, firestore: "127.0.0.1:1" }), /^cd '\/it'\\''s' && /);
+  assert.match(commandOf(fn, { kit: "/k", folder: "/it's", ports, firestore: "127.0.0.1:1" }), /^cd '\/it'\\''s' \|\| exit 1/);
   const server = callsServer([fn], ports).listen(0, "127.0.0.1");
   await once(server, "listening");
   const ask = () =>

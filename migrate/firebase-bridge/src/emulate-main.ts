@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs, parseEnv } from "node:util";
 import type { FunctionResource } from "./codebase.js";
-import { called, callsServer, commandOf } from "./emulate.js";
+import { called, callsServer, commandOf, startAgainOnChange } from "./emulate.js";
 import { moduleFile } from "./load-app.js";
 
 const usage = `usage: node dist/src/emulate-main.js <folder> [flags] -- <flags of flyerbase-emulator>
@@ -98,6 +98,7 @@ server.listen(Number(calls[2]), calls[1], () => {
       const names = [...called(functions).keys()];
       if (names.length > 0) console.log(`calls: http://${calls[1]}:${(server.address() as AddressInfo).port}/{project}/{region}/{name} for ${names.join(", ")}`);
       console.log(`documents for Firebase's SDKs: ${values.firestore}`);
+      startAgainOnChange(functions, folder, ports, (text) => console.error(text));
     }
     console.log(line);
   });
