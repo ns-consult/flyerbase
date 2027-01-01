@@ -50,7 +50,7 @@ func TestDeployToTheHostedFlyerbase(t *testing.T) {
 		t.Helper()
 		answer = a
 		var out strings.Builder
-		err := toCloud(t.Context(), dir, srv.URL, pull, &out)
+		err := toCloud(t.Context(), dir, srv.URL, pull, "", "", &out)
 		return out.String(), err
 	}
 	read := func(name string) string {
@@ -62,7 +62,7 @@ func TestDeployToTheHostedFlyerbase(t *testing.T) {
 	if err != nil || !strings.Contains(out, "on beta: https://x--beta.example") || !strings.Contains(out, "app/new/b.js") {
 		t.Fatalf("%q, %v", out, err)
 	}
-	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "app/js/a.js", "app/old.js", "base", "parts", "rules/types.json"}) || sent["base"] != "v1" || sent["app/index.html"] != "mine" {
+	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "app/js/a.js", "app/old.js", "base", "faults", "parts", "rules/types.json"}) || sent["base"] != "v1" || sent["app/index.html"] != "mine" {
 		t.Fatalf("sent %q", sent)
 	}
 	if read("app/new/b.js") != "b" || read("app/old.js") != "" || read(".flyerbase/base") != "v2\n" {
@@ -92,10 +92,42 @@ func TestDeployToTheHostedFlyerbase(t *testing.T) {
 	if _, err := run(cloudAnswer{Error: "app/index.html is missing."}, false); err == nil || err.Error() != "app/index.html is missing." {
 		t.Fatal(err)
 	}
-	if err := toCloud(t.Context(), dir, "http://cloud.example", false, io.Discard); err == nil || !strings.Contains(err.Error(), "https") {
+	if err := toCloud(t.Context(), dir, "http://cloud.example", false, "", "", io.Discard); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatal(err)
 	}
 	if !isCloudFolder(dir) || isCloudFolder(t.TempDir()) {
 		t.Fatal("isCloudFolder")
+	}
+}
+
+// A folder of flyerbase projects join says where it belongs, and its own key goes there.
+func TestDeployToAnOpenProject(t *testing.T) {
+	dir := t.TempDir()
+	got := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got["key"] = r.Header.Get("Authorization")
+		for _, f := range []string{"task", "note", "faults"} {
+			got[f] = r.FormValue(f)
+		}
+		_ = json.NewEncoder(w).Encode(cloudAnswer{Address: "https://x", Beta: true, Base: "v2", Done: got["task"]})
+	}))
+	defer srv.Close()
+	for name, text := range map[string]string{".flyerbase/key": "codex.k1", ".flyerbase/url": srv.URL + "\n", "app/index.html": "x", "rules/types.json": "{}"} {
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, text, file)
+	}
+	t.Setenv("FLYERBASE_KEY", "of the hosted one")
+	var out strings.Builder
+	if err := toCloud(t.Context(), dir, "", false, "filter", "It filters", &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"key": "Bearer codex.k1", "task": "filter", "note": "It filters", "faults": "yes"}; !maps.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+	if !strings.Contains(out.String(), "done: filter") {
+		t.Errorf("says %q", out.String())
 	}
 }

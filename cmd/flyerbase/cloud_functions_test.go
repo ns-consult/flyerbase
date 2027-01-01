@@ -101,12 +101,12 @@ func TestDeployFunctionsToTheHostedFlyerbase(t *testing.T) {
 	t.Setenv("FLYERBASE_KEY", "")
 	deploy := func(pull bool) error {
 		clear(sent)
-		return toCloud(t.Context(), dir, srv.URL, pull, io.Discard)
+		return toCloud(t.Context(), dir, srv.URL, pull, "", "", io.Discard)
 	}
 	if err := deploy(false); err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "base", "functions/.env", "functions/.env.beta", "functions/index.js",
+	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "base", "faults", "functions/.env", "functions/.env.beta", "functions/index.js",
 		"functions/npm-packages.json", "parts", "rules/types.json"}) || sent["parts"] != "app rules functions" || !strings.Contains(sent["functions/npm-packages.json"], "pay/index.js") {
 		t.Errorf("sent %q", got)
 	}

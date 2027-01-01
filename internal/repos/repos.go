@@ -325,6 +325,34 @@ func (s *Store) Bundle(ctx context.Context, project string, w io.Writer) (bool, 
 	return true, err
 }
 
+// Seed fills a project's repository, if it has none, from one on this computer with the
+// same branches, and says whether it did.
+func (s *Store) Seed(ctx context.Context, project, from string) (bool, error) {
+	dir, unlock, err := s.lock(project)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if main, _, err := refs(ctx, dir); err != nil || main != "" {
+		return false, err
+	}
+	if from, err = filepath.Abs(from); err != nil {
+		return false, err
+	}
+	if err := prepare(ctx, dir); err != nil {
+		return false, err
+	}
+	// The beta of a folder that lacks one is its main branch's, later.
+	if _, err := git(ctx, dir, nil, "fetch", "--quiet", "--no-tags", "--", from, "+"+mainRef+":"+mainRef); err != nil {
+		return false, err
+	}
+	if _, err := git(ctx, dir, nil, "ls-remote", "--exit-code", "--", from, betaRef); exitCode(err) == 2 {
+		return true, nil
+	}
+	_, err = git(ctx, dir, nil, "fetch", "--quiet", "--no-tags", "--", from, "+"+betaRef+":"+betaRef)
+	return err == nil, err
+}
+
 // Remove deletes a project's repository for good.
 func (s *Store) Remove(project string) error {
 	dir, unlock, err := s.lock(project)

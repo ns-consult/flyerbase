@@ -29,6 +29,7 @@ const (
 	cloudDir  = ".flyerbase"
 	cloudKey  = cloudDir + "/key"
 	cloudBase = cloudDir + "/base" // the version that the folder is of
+	cloudAt   = cloudDir + "/url"  // where the key is for, if that isn't cloudURL
 )
 
 // cloudParts are the directories of an app there. It needn't have functions.
@@ -38,8 +39,10 @@ var cloudParts = []string{"app", "rules", cloudFunctions}
 type cloudDeploy struct {
 	dir, url, key string
 	pull          bool
-	http          *http.Client
-	out           io.Writer
+	// done is the item that this finishes, and note what is new.
+	done, note string
+	http       *http.Client
+	out        io.Writer
 }
 
 // cloudAnswer is what /api/app says of a folder.
@@ -50,6 +53,8 @@ type cloudAnswer struct {
 	Changed   map[string][]byte `json:"changed"`
 	Removed   []string          `json:"removed"`
 	Conflicts []string          `json:"conflicts"`
+	Faults    []string          `json:"faults"`
+	Done      string            `json:"done"`
 	Warning   string            `json:"warning"`
 	Error     string            `json:"error"`
 }
@@ -66,6 +71,17 @@ func (d *cloudDeploy) say(format string, args ...any) {
 
 // signIn checks the address and finds the key for it.
 func (d *cloudDeploy) signIn(root *os.Root) error {
+	if d.url == "" {
+		b, err := root.ReadFile(cloudAt)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		d.url = cloudURL
+		if at := strings.TrimSpace(string(b)); at != "" {
+			// The folder says where to, so nothing but the folder's own key may go there.
+			d.url, d.key = at, ""
+		}
+	}
 	u, err := url.Parse(d.url)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1") {
 		return fmt.Errorf("-url %q: want an https address, since the key goes there", d.url)
@@ -111,6 +127,11 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 	if d.pull {
 		_ = form.WriteField("pull", "yes")
 	}
+	if d.done != "" {
+		_ = form.WriteField("task", d.done)
+		_ = form.WriteField("note", d.note)
+	}
+	_ = form.WriteField("faults", "yes")
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		w, err := form.CreateFormFile(name, path.Base(name))
 		if err != nil {
@@ -153,6 +174,9 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 	if len(changed)+len(got.Removed) > 0 {
 		d.say("others' changes are in this folder now:\n  %s", onLines(append(changed, got.Removed...)))
 	}
+	if len(got.Faults) > 0 {
+		return fmt.Errorf("nothing went online, because this would stop the app:\n  %s\nput it right and run this again", onLines(got.Faults))
+	}
 	switch {
 	case d.pull:
 		d.say("this folder has all that is online; your own changes are still in it, and not online yet")
@@ -160,6 +184,9 @@ func (d *cloudDeploy) run(ctx context.Context) error {
 		d.say("on beta: %s\nOpen the app's Release page to give it to everybody", onOneLine(got.Address))
 	default:
 		d.say("online: %s", onOneLine(got.Address))
+	}
+	if got.Done != "" {
+		d.say("done: %s", onOneLine(got.Done))
 	}
 	if got.Warning != "" {
 		return errors.New(onOneLine(got.Warning))
@@ -265,7 +292,7 @@ func cloudFiles(root *os.Root) (map[string][]byte, error) {
 }
 
 func hostedApp(dir, address string, out io.Writer) *cloudDeploy {
-	return &cloudDeploy{dir: dir, url: cmp.Or(address, cloudURL), key: os.Getenv("FLYERBASE_KEY"), out: out, http: &http.Client{
+	return &cloudDeploy{dir: dir, url: address, key: os.Getenv("FLYERBASE_KEY"), out: out, http: &http.Client{
 		Timeout: 5 * time.Minute,
 		// The key is for this address only.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -273,8 +300,8 @@ func hostedApp(dir, address string, out io.Writer) *cloudDeploy {
 }
 
 // toCloud is flyerbase deploy for a hosted app.
-func toCloud(ctx context.Context, dir, address string, pull bool, out io.Writer) error {
+func toCloud(ctx context.Context, dir, address string, pull bool, done, note string, out io.Writer) error {
 	d := hostedApp(dir, address, out)
-	d.pull = pull
+	d.pull, d.done, d.note = pull, done, note
 	return d.run(ctx)
 }
