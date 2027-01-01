@@ -26,10 +26,17 @@ func counts(doc map[string]any, types map[string]string, sizes, distinct []strin
 	out := map[string]any{}
 	if len(sizes) > 0 {
 		m := map[string]any{}
+		typed := typesByField(types)
 		for _, name := range sizes {
 			if name == "__doc__" {
 				m[name] = len(doc)
-			} else if n, ok := sizeOfValue(doc[name]); ok {
+				continue
+			}
+			v := doc[name]
+			if tv, ok := withTypes(v, "", typed[name]); ok {
+				v = tv
+			}
+			if n, ok := sizeOfValue(v); ok {
 				m[name] = n
 			}
 		}
@@ -47,12 +54,15 @@ func counts(doc map[string]any, types map[string]string, sizes, distinct []strin
 	return out
 }
 
-// sizeOfValue is what size() is in Firestore: the characters of a text, or
-// the entries of a list or map.
+// sizeOfValue is what size() is in Firestore: the characters of a text, the
+// bytes of a bytes value, or the entries of a list or map. A timestamp or a
+// reference has no size.
 func sizeOfValue(v any) (int, bool) {
 	switch v := v.(type) {
 	case string:
 		return utf8.RuneCountInString(v), true
+	case []byte:
+		return len(v), true
 	case []any:
 		return len(v), true
 	case map[string]any:

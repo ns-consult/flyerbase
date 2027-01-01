@@ -43,6 +43,8 @@ type Op struct {
 	// by path (nil: deleted), for getAfter() and existsAfter(). A write's
 	// own document counts as Next when After leaves it out.
 	After map[string]map[string]any
+	// AfterTypes are the type maps of the documents in After (ADR-0016).
+	AfterTypes map[string]map[string]string
 	// Read reads a stored document (nil: none) for getAfter() and
 	// existsAfter() of a document the request doesn't write, and for size()
 	// and toSet().size() of what get() finds. Without it only Old, for the
@@ -56,6 +58,13 @@ type Op struct {
 // withDoubles is op with the numbers that a type map says are doubles as such.
 func (op Op) withDoubles() Op {
 	op.Old, op.Next = rules.WithDoubles(op.Old, op.OldTypes), rules.WithDoubles(op.Next, op.NextTypes)
+	if op.After != nil {
+		after := make(map[string]map[string]any, len(op.After))
+		for path, doc := range op.After {
+			after[path] = rules.WithDoubles(doc, op.AfterTypes[path])
+		}
+		op.After = after
+	}
 	if read, types := op.Read, op.ReadTypes; read != nil && types != nil {
 		op.Read = func(path string) (map[string]any, error) {
 			doc, err := read(path)
@@ -299,8 +308,8 @@ func (m *Manifest) resolvedLookups(ti *TypeInfo, params map[string]any, op Op) (
 					after[l.Name] = st
 				}
 				if need[l.Name] {
-					if doc, ok := m.afterDoc(path, op); ok && doc != nil {
-						found.docs[l.Name] = doc
+					if doc, types, ok := m.afterDoc(path, op); ok && doc != nil {
+						found.docs[l.Name], found.types[l.Name] = doc, types
 					}
 				}
 			}
@@ -359,26 +368,36 @@ func (m *Manifest) loadLookupDoc(name, path string, op Op, found *lookedUp) {
 	}
 }
 
-// afterDoc is the raw document at path once the request's writes are done.
-func (m *Manifest) afterDoc(path string, op Op) (map[string]any, bool) {
+// afterDoc is the raw document at path once the request's writes are done,
+// with its type map.
+func (m *Manifest) afterDoc(path string, op Op) (map[string]any, map[string]string, bool) {
 	doc, ok := op.After[path]
+	var types map[string]string
+	if ok {
+		types = op.AfterTypes[path]
+	}
 	if !ok && path == strings.Trim(op.Path, "/") {
 		doc, ok = op.Next, op.Next != nil
+		types = op.NextTypes
 		if !ok && op.Read == nil {
 			doc, ok = op.Old, true
+			types = op.OldTypes
 		}
 	}
 	if !ok {
 		if op.Read == nil {
-			return nil, false
+			return nil, nil, false
 		}
 		d, err := op.Read(path)
 		if err != nil {
-			return nil, false
+			return nil, nil, false
 		}
 		doc = d
+		if op.ReadTypes != nil {
+			types = op.ReadTypes(path)
+		}
 	}
-	return doc, true
+	return doc, types, true
 }
 
 // CoveredDocuments is the paths of the documents in collection that a match
@@ -630,7 +649,7 @@ func lookupValue(p LookupPart, params map[string]any, op Op, looks lookedUp) (an
 			v, ok = doc[p.Field]
 		}
 	default:
-		s, got := part(p, params, op, looks.docs)
+		s, got := part(p, params, op, looks)
 		return s, got
 	}
 	if !ok {
@@ -776,29 +795,16 @@ func calcReadsLookup(steps []CalcStep, name string) bool {
 // afterState is {exists, data} of the document at path once the
 // request's writes are done; false when it can't be known.
 func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
-	doc, ok := op.After[path]
-	if !ok && path == strings.Trim(op.Path, "/") {
-		doc, ok = op.Next, op.Next != nil
-		if !ok && op.Read == nil {
-			doc, ok = op.Old, true
-		}
-	}
+	doc, types, ok := m.afterDoc(path, op)
 	if !ok {
-		if op.Read == nil {
-			return nil, false
-		}
-		d, err := op.Read(path)
-		if err != nil {
-			return nil, false
-		}
-		doc = d
+		return nil, false
 	}
 	if doc == nil {
 		return map[string]any{"exists": false}, true
 	}
 	for i := range m.Types {
 		if m.Types[i].Name == typ {
-			return map[string]any{"exists": true, "data": shapeDoc(doc, nil, &m.Types[i])}, true
+			return map[string]any{"exists": true, "data": shapeDoc(doc, types, &m.Types[i])}, true
 		}
 	}
 	return nil, false
@@ -806,7 +812,7 @@ func (m *Manifest) afterState(path, typ string, op Op) (map[string]any, bool) {
 
 // part finds the text of a lookup or value part, false when it is missing
 // or not a text.
-func part(p LookupPart, params map[string]any, op Op, looks map[string]map[string]any) (string, bool) {
+func part(p LookupPart, params map[string]any, op Op, looks lookedUp) (string, bool) {
 	var v any
 	switch {
 	case p.Lit != "":
@@ -829,11 +835,17 @@ func part(p LookupPart, params map[string]any, op Op, looks map[string]map[strin
 		}
 		v = op.Token
 	case p.Field != "" && p.Doc == "resource":
+		if op.Old == nil {
+			return "", false
+		}
 		v = op.Old[p.Field]
 	case p.Field != "" && p.Doc == "request":
+		if op.Next == nil {
+			return "", false
+		}
 		v = op.Next[p.Field]
 	case p.Lookup != "":
-		doc := looks[p.Lookup]
+		doc := looks.docs[p.Lookup]
 		if doc == nil || p.Field == "" {
 			return "", false
 		}
@@ -847,6 +859,9 @@ func part(p LookupPart, params map[string]any, op Op, looks map[string]map[strin
 			return "", false
 		}
 		v = m[k]
+	}
+	if typed, ok := typedAt(p, params, op, looks); ok {
+		v = typed
 	}
 	s, ok := v.(string)
 	return s, ok
@@ -1052,7 +1067,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				continue
 			}
 			if vi.Kind == "pickNum" {
-				if n, ok := vi.computePick(params, op, looks.docs); ok {
+				if n, ok := vi.computePick(params, op, looks); ok {
 					out[name] = n
 				}
 				continue
@@ -1063,7 +1078,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 				}
 				continue
 			}
-			if s, ok := vi.compute(params, op, looks.docs); ok {
+			if s, ok := vi.compute(params, op, looks); ok {
 				out[name] = s
 			}
 		}
@@ -1071,7 +1086,7 @@ func (m *Manifest) values(ti *TypeInfo, params map[string]any, op Op) map[string
 	return out
 }
 
-func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[string]any) (any, bool) {
+func (vi *ValueInfo) compute(params map[string]any, op Op, looks lookedUp) (any, bool) {
 	switch vi.Kind {
 	case "cut":
 		if len(vi.Parts) != 1 {
@@ -1085,6 +1100,9 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 	case "json":
 		if len(vi.Parts) != 1 {
 			return "", false
+		}
+		if typed, ok := typedAt(vi.Parts[0], params, op, looks); ok {
+			return encode(typed)
 		}
 		v, ok := present(vi.Parts[0], op)
 		if !ok {
@@ -1130,12 +1148,12 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		if len(vi.Parts) != 1 {
 			return nil, false
 		}
-		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
-		if !found {
+		v, ok := typedAt(vi.Parts[0], params, op, looks)
+		if !ok {
 			return nil, false
 		}
-		n, ok := sizeOfValue(v)
-		if !ok {
+		n, sized := sizeOfValue(v)
+		if !sized {
 			return nil, false
 		}
 		return int64(n), true
@@ -1143,7 +1161,7 @@ func (vi *ValueInfo) compute(params map[string]any, op Op, looks map[string]map[
 		if len(vi.Parts) != 1 {
 			return nil, false
 		}
-		v, found, _ := valueAt(vi.Parts[0], params, op, looks)
+		v, found, _ := valueAt(vi.Parts[0], params, op, looks.docs)
 		if !found {
 			return nil, false
 		}
@@ -1217,7 +1235,7 @@ func paramSizes(params map[string]any) map[string]any {
 // and adds __keys__ and the counts the rules read. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
 func shapeDoc(doc map[string]any, types map[string]string, ti *TypeInfo) map[string]any {
-	out := shapeRecord(noTexts(doc, types, ti.Texts), ti.Fields)
+	out := shapeRecord(noTexts(rewriteSchemaKinds(doc, types, ti.Fields, nil), types, ti.Texts), ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
 	for k := range doc {

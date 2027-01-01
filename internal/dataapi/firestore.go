@@ -89,9 +89,14 @@ func shapeDoc(ctx context.Context, p Principal, action, docPath string, old, nex
 			if op.After == nil {
 				op.After = map[string]map[string]any{}
 			}
+			op.AfterTypes = maps.Clone(afterTypesFrom(ctx))
+			if op.AfterTypes == nil {
+				op.AfterTypes = map[string]map[string]string{}
+			}
 			switch action {
 			case "create", "update", "delete", "erase":
 				op.After[docPath] = rules.WithDoubles(next, types.next) // nil on a delete
+				op.AfterTypes[docPath] = types.next
 			}
 		}
 		res, fctx, err := m.Request(op)
@@ -444,8 +449,20 @@ func withAfter(ctx context.Context, after map[string]map[string]any) context.Con
 	return context.WithValue(ctx, afterKey{}, after)
 }
 
+// withAfterTypes carries the type maps (ADR-0016) of those documents.
+func withAfterTypes(ctx context.Context, types map[string]map[string]string) context.Context {
+	return context.WithValue(ctx, afterTypesKey{}, types)
+}
+
 func afterFrom(ctx context.Context) map[string]map[string]any {
 	m, _ := ctx.Value(afterKey{}).(map[string]map[string]any)
+	return m
+}
+
+type afterTypesKey struct{}
+
+func afterTypesFrom(ctx context.Context) map[string]map[string]string {
+	m, _ := ctx.Value(afterTypesKey{}).(map[string]map[string]string)
 	return m
 }
 
