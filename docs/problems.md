@@ -442,6 +442,9 @@ git add -A && git diff --binary --cached "$BASE" > ~/change.diff
 flyerbase desk handin -task lease-expiry -patch ~/change.diff -base "$BASE"
 ```
 
+Run in the clone, the command takes any name of the commit, such as `HEAD`, and says so at
+once if there is no such commit. Elsewhere, it has to be the commit's whole id.
+
 The commit has to be on the branch that the problem's work goes to, and the diff fits
 in 256 KiB. The [checker](#the-platforms-checker) makes a commit of the two in its own
 mirror, and from there on it is a hand-in like any other: the same gates in the same

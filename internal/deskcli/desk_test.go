@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -650,16 +651,39 @@ func TestDeskTools(t *testing.T) {
 	if err := os.WriteFile(change, []byte("diff --git a/x b/x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(t.TempDir()) // which is in no repository
 	if w.must("handin", "-task", "t1", "-patch", change, "-base", "abc"); w.lastCall().in != (desk.HandinIn{Task: "t1", Diff: "diff --git a/x b/x\n", Base: "abc"}) {
 		t.Fatalf("handin of a diff: %+v", w.lastCall())
 	}
+	// In a clone, the desk gets the whole id of whatever names the commit there.
+	clone := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", clone, "-c", "user.name=a", "-c", "user.email=a@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "--quiet")
+	git("commit", "--quiet", "--allow-empty", "-m", "the base")
+	head := git("rev-parse", "HEAD")
+	t.Chdir(clone)
+	for _, base := range []string{"HEAD", head[:12], head} {
+		if w.must("handin", "-task", "t1", "-patch", change, "-base", base); w.lastCall().in != (desk.HandinIn{Task: "t1", Diff: "diff --git a/x b/x\n", Base: head}) {
+			t.Fatalf("handin of a diff on %s: %+v", base, w.lastCall())
+		}
+	}
 	n := len(w.calls)
 	for want, args := range map[string][]string{
-		"not both":          {"-pr", pr, "-patch", change, "-base", "abc"},
-		"-patch needs":      {"-patch", change},
-		"-pr is required":   {"-base", "abc"},
-		"no such file":      {"-patch", change + "x", "-base", "abc"},
-		"-task is required": {"-task", "", "-patch", change, "-base", "abc"},
+		// The right beginning, and the rest made up. Git takes any whole id for one that it may have.
+		"is no commit in the repository": {"-patch", change, "-base", head[:12] + strings.Repeat("0", len(head)-12)},
+		"-base --help is no commit":      {"-patch", change, "-base", "--help"},
+		"not both":                       {"-pr", pr, "-patch", change, "-base", "abc"},
+		"-patch needs":                   {"-patch", change},
+		"-pr is required":                {"-base", "abc"},
+		"no such file":                   {"-patch", change + "x", "-base", "abc"},
+		"-task is required":              {"-task", "", "-patch", change, "-base", "abc"},
 	} {
 		if _, _, err := w.run(append([]string{"handin", "-task", "t1"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("handin %v: %v, want %q", args, err, want)
