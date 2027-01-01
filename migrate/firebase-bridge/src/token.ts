@@ -26,15 +26,22 @@ const jwtType = "urn:ietf:params:oauth:token-type:jwt";
 export function googleWorkloadToken(opts: GoogleWorkloadTokenOptions): () => Promise<string> {
   const f = opts.fetch ?? globalThis.fetch.bind(globalThis);
   const md = opts.metadataUrl ?? "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity";
-  const auth = opts.authUrl.replace(/\/+$/, "");
-  let cached: { token: string; until: number } | undefined;
-  let inflight: Promise<string> | undefined;
-  const fetchToken = async (): Promise<string> => {
+  return exchangedToken(opts.authUrl, async () => {
     const id = await f(`${md}?audience=${encodeURIComponent(opts.audience)}&format=full`, {
       headers: { "Metadata-Flavor": "Google" },
     });
     if (!id.ok) throw new Error(`metadata server: ${id.status}`);
-    const subject = (await id.text()).trim();
+    return id.text();
+  }, f);
+}
+
+/** The workload token that the Auth API gives for the one of mine, kept until a minute before it expires. */
+export function exchangedToken(authUrl: string, mine: () => Promise<string>, f: typeof fetch = globalThis.fetch.bind(globalThis)): () => Promise<string> {
+  const auth = authUrl.replace(/\/+$/, "");
+  let cached: { token: string; until: number } | undefined;
+  let inflight: Promise<string> | undefined;
+  const fetchToken = async (): Promise<string> => {
+    const subject = (await mine()).trim();
     const res = await f(`${auth}/v1/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

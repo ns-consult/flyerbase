@@ -152,6 +152,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `verifyIdToken` of the bridge kit takes the place of Firebase's in an `onRequest` function or a
   server of your own, for Flyerbase's and Firebase's tokens
   ([Check who calls](migrate/firebase-bridge/README.md#check-who-calls-an-onrequest-function)).
+- `getAuth()` of the bridge kit looks after users from server code under Firebase's names, such as `createUser`,
+  `setCustomUserClaims` and `deleteUser`, over the Auth API
+  ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

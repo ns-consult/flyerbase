@@ -14,6 +14,8 @@ export const pg = process.env.FLYERBASE_TEST_PG;
 
 export interface Emulator {
   url: string;
+  /** The first group of pattern in what it prints at its start. */
+  says(pattern: RegExp): Promise<string>;
   stop(): Promise<void>;
 }
 
@@ -35,6 +37,8 @@ export async function startEmulator(extra: string[] = []): Promise<Emulator> {
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })
     : spawn("go", ["run", "./cmd/flyerbase-emulator", ...args], { cwd: repo, stdio: ["ignore", "pipe", "inherit"] });
   const lines = createInterface({ input: child.stdout! });
+  const printed: string[] = [];
+  lines.on("line", (line: string) => printed.push(line));
   const [url] = (await Promise.race([
     once(lines, "line"),
     once(child, "exit").then(() => {
@@ -43,6 +47,13 @@ export async function startEmulator(extra: string[] = []): Promise<Emulator> {
   ])) as [string];
   return {
     url,
+    async says(pattern) {
+      for (;;) {
+        const found = printed.map((line) => pattern.exec(line)?.[1]).find((v) => v !== undefined);
+        if (found !== undefined) return found;
+        await once(lines, "line", { signal: AbortSignal.timeout(30_000) });
+      }
+    },
     async stop() {
       if (child.exitCode === null) {
         child.kill("SIGTERM");

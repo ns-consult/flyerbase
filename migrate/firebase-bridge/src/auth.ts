@@ -1,7 +1,8 @@
-// verifyIdToken for code that checks its callers itself, such as an onRequest
-// function or an Express app. Import it from "@flyerbase/firebase-bridge/auth"
-// in place of the one of firebase-admin/auth.
+// What server code of a Firebase app uses of firebase-admin/auth: verifyIdToken to
+// check its callers itself, such as in an onRequest function or an Express app, and
+// getAuth to look after users. Import them from "@flyerbase/firebase-bridge/auth".
 
+import { Users } from "./manage-users.js";
 import { asFirebases, BadToken, callerCheck, NoKeys, type Check } from "./id-token.js";
 
 /** What a good token says, and the caller's uid. */
@@ -52,4 +53,26 @@ export async function verifyIdToken(token: string, ...rest: unknown[]): Promise<
     if (err instanceof NoKeys) throw new TokenError("auth/keys-unavailable", `the ID token can't be checked now: ${err.message}`, { cause: err });
     throw err;
   }
+}
+
+export { AuthError, type CreateRequest, type GetUsersResult, type ListUsersResult, type ManagedUser, type MintedToken, type UpdateRequest, type UserIdentifier, type UsersOptions } from "./manage-users.js";
+
+/** The Auth of firebase-admin/auth, for the users of Flyerbase's Auth API. */
+export class Auth extends Users {
+  /** The same as the function verifyIdToken. */
+  verifyIdToken(token: string, ...rest: unknown[]): Promise<IdToken> {
+    return verifyIdToken(token, ...rest);
+  }
+}
+
+let own: Auth | undefined;
+
+/**
+ * Looks after users as the function or the pod that it runs in. Needs
+ * FLYERBASE_AUTH_URL at the first call, and the role admin. Elsewhere make a
+ * new Auth({url, token}). An app of firebase-admin may be given, as in
+ * Firebase's getAuth(app), and makes no difference.
+ */
+export function getAuth(_app?: unknown): Auth {
+  return (own ??= new Auth());
 }
