@@ -140,6 +140,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([One build for many functions](docs/functions.md#one-build-for-many-functions)).
 - The bridge kit runs and deploys `onMessagePublished` functions unchanged, on a topic's messages
   ([Run a Firebase function as it is](migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is)).
+- The bridge kit gives a parameter that no `.env` file sets the default that the code declares
+  (`defineInt("MIN", { default: 1 })`), in the options and in the function. Before, it counted as
+  0 or empty, so a function could listen to the wrong database. A bucket's name that Flyerbase
+  can't have is refused at once ([Deploy a whole codebase](migrate/firebase-bridge/README.md#deploy-a-whole-codebase)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { configWithBucket } from "./firebase-config.js";
+import { settleParams } from "./params.js";
 
 /** The file of an app's module, given that or the folder of its package. */
 export function moduleFile(path: string): string {
@@ -20,7 +21,9 @@ export async function loadApp(file: string): Promise<Record<string, unknown>> {
   const config = configWithBucket(process.env);
   if (config) process.env.FIREBASE_CONFIG = config;
   try {
-    return (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    const app = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    settleParams(file);
+    return app;
   } finally {
     if (before !== undefined) process.env.FIREBASE_CONFIG = before;
     else delete process.env.FIREBASE_CONFIG;

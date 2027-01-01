@@ -14,6 +14,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exportedFunctions } from "./codebase.js";
 import { configWithBucket } from "./firebase-config.js";
+import { settleParams } from "./params.js";
 import { blocking, blockingServer } from "./run-blocking.js";
 import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
 import { decodesParams, functionServer, runnable } from "./run-function.js";
@@ -43,6 +44,7 @@ try {
   decodes = await decodesParams(createRequire(file));
   if (configToLoad) process.env.FIREBASE_CONFIG = configToLoad;
   app = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+  settleParams(file);
 } catch (err) {
   stop(`can't load the module ${modulePath}:`, err);
 }

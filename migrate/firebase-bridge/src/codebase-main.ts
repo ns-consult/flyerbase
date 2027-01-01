@@ -8,6 +8,7 @@
 import { parseArgs } from "node:util";
 import { codebase, toYAML } from "./codebase.js";
 import { envFiles, loadApp, moduleFile } from "./load-app.js";
+import { settleParams } from "./params.js";
 import { sourceOf } from "./codebase-source.js";
 
 const usage = `usage: node dist/src/codebase-main.js <module or folder> --image IMAGE [flags]
@@ -82,7 +83,14 @@ try {
   env = envFiles(positionals[0], values.environment);
   // Parameters of the app (defineString and the like) get their values from here.
   for (const [k, v] of Object.entries(env)) process.env[k] = v;
+  const shell = new Set(Object.keys(process.env));
   app = await loadApp(moduleFile(positionals[0]));
+  const params = settleParams(moduleFile(positionals[0]));
+  const unset = params.filter((p) => p.value === undefined).map((p) => p.name);
+  if (unset.length > 0) stop(`nothing is written: the code asks for parameters that have neither a value nor a default: ${unset.join(", ")}. Set them in the codebase's .env file`);
+  const others = params.filter((p) => !(p.name in env)).map((p) => `${p.name}=${p.value} (${shell.has(p.name) ? "from this shell" : "the code's default"})`);
+  if (others.length > 0) console.error(`note: parameters that aren't in the .env files: ${others.join(", ")}`);
+  for (const p of params) env[p.name] = p.value!;
 } catch (err) {
   stop(`can't load ${positionals[0]}:`, err);
 }
