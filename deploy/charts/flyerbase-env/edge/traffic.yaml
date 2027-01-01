@@ -49,6 +49,21 @@ spec:
       # Only failures where the request never reached the service, so a write
       # is never sent twice.
       triggers: [connect-failure, refused-stream]
+  # Envoy can send a request to another replica only while it still has all of
+  # it, and it keeps 64 KiB of one over HTTP/2. If more arrives just as it is
+  # about to try again, it gives up with a 507 in plain text, though no replica
+  # has seen the request. Say 503: a 507 of a service's own, which is JSON,
+  # means that the storage is full. Every route with a retry has this.
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Uploads are larger and slower than document calls.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -88,6 +103,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Listeners stay open for up to an hour (the gateway's -max-duration), so no
 # request timeout. Idle streams carry a sync event every 15 s (-heartbeat),
@@ -130,6 +155,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Flag evaluations are small and frequent; a retry never repeats a write.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -169,6 +204,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream, reset]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Hosting: static files from memory, and function rewrites. A Function's own
 # timeout ends its requests (docs/functions.md#timeouts), so this is only the
@@ -202,6 +247,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Deploys: one request for each new file, of up to 32 MiB. The command waits and
 # goes on when it meets the limit.
@@ -232,6 +287,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Publishing flag sets: a few requests by a CI job.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -261,6 +326,16 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders:
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        contentType: application/json
+        body: {type: Inline, inline: '{"error":"the request reached no server, so it can be sent again"}'}
 ---
 # Firestore gRPC: unary calls like the data route, and Listen and Write
 # streams that stay open, so no request timeout; the SDKs reconnect after an

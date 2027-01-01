@@ -75,6 +75,22 @@ spec:
           requests: 500
           unit: Second
     type: Local
+  responseOverride:
+  - match:
+      responseHeaders:
+      - name: content-type
+        value:
+          type: Exact
+          value: text/plain
+      statusCodes:
+      - type: Value
+        value: 507
+    response:
+      body:
+        inline: '{"error":"the request reached no server, so it can be sent again"}'
+        type: Inline
+      contentType: application/json
+      statusCode: 503
   retry:
     numRetries: 2
     retryOn:
@@ -208,6 +224,22 @@ spec:
           requests: 500
           unit: Second
     type: Local
+  responseOverride:
+  - match:
+      responseHeaders:
+      - name: content-type
+        value:
+          type: Exact
+          value: text/plain
+      statusCodes:
+      - type: Value
+        value: 507
+    response:
+      body:
+        inline: '{"error":"the request reached no server, so it can be sent again"}'
+        type: Inline
+      contentType: application/json
+      statusCode: 503
   retry:
     numRetries: 2
     retryOn:
@@ -366,6 +398,22 @@ spec:
           requests: 50
           unit: Second
     type: Local
+  responseOverride:
+  - match:
+      responseHeaders:
+      - name: content-type
+        value:
+          type: Exact
+          value: text/plain
+      statusCodes:
+      - type: Value
+        value: 507
+    response:
+      body:
+        inline: '{"error":"the request reached no server, so it can be sent again"}'
+        type: Inline
+      contentType: application/json
+      statusCode: 503
   retry:
     numRetries: 2
     retryOn:

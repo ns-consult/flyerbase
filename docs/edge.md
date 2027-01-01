@@ -204,11 +204,7 @@ runs.
   route, with the same retry rule.
 - `BackendTrafficPolicy firestore-limits`: no request timeout on the Firestore
   routes (Listen and Write streams stay open), a 5 minute idle timeout, and the
-  same retry rule. Envoy can only retry while it has all of the request, and over
-  HTTP/2 it keeps 64 KiB of one, whatever the connection's buffer. When more arrives
-  just before the retry, a caller gets `UNAVAILABLE` (503 over REST), and Firebase's
-  server SDKs send the commit again by themselves.
-
+  same retry rule.
 - `BackendTrafficPolicy hosting-limits`: up to 10 minutes for a request, which is
   the longest that a [function behind a site](functions.md#timeouts) may take
   (`edge.functionTimeout` in the chart's values), and the same retry rule.
@@ -217,6 +213,12 @@ runs.
 - `BackendTrafficPolicy function-{name}`: the timeout of that
   [public Function](functions.md#public-functions) and 5 seconds more, so that the
   function's own limit ends a request, and the same retry rule.
+
+Envoy can send a request to another replica only while it has all of it, and over HTTP/2 it
+keeps 64 KiB of one, whatever the connection's buffer. When more arrives just before the retry,
+the caller gets a `503` with "the request reached no server, so it can be sent again", on every
+route with a retry. Firestore's gRPC says `UNAVAILABLE`, and Firebase's server SDKs send the commit
+again by themselves. A `507` is a service's own: its storage is full.
 
 ### Requests per client
 

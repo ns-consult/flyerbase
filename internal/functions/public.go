@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"time"
@@ -312,6 +313,19 @@ func publicObjects(fn *v1alpha1.Function, callers, address string, edge *edgeCon
 			// called twice for one request.
 			"retry": map[string]any{"numRetries": int64(2), "retryOn": map[string]any{
 				"triggers": []any{"connect-failure", "refused-stream"}}},
+			// Envoy gives up on such a retry with a 507 in plain text if it no
+			// longer has all of a large request (the chart's edge/traffic.yaml).
+			"responseOverride": []any{map[string]any{
+				"match": map[string]any{
+					"statusCodes":     []any{map[string]any{"type": "Value", "value": int64(http.StatusInsufficientStorage)}},
+					"responseHeaders": []any{map[string]any{"name": "content-type", "value": map[string]any{"type": "Exact", "value": "text/plain"}}},
+				},
+				"response": map[string]any{
+					"statusCode":  int64(http.StatusServiceUnavailable),
+					"contentType": "application/json",
+					"body":        map[string]any{"type": "Inline", "inline": `{"error":"the request reached no server, so it can be sent again"}`},
+				},
+			}},
 		}),
 		object(httpRoute, map[string]any{
 			"parentRefs": []any{edge.ParentRef},
