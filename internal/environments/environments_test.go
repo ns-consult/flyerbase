@@ -309,8 +309,8 @@ func TestEnvironments(t *testing.T) {
 	if err := c.List(ctx, &policies, client.InNamespace("fb-shop-dev")); err != nil {
 		t.Fatal(err)
 	}
-	if len(policies.Items) != 5 {
-		t.Errorf("%d network policies, want 5", len(policies.Items))
+	if len(policies.Items) != 6 {
+		t.Errorf("%d network policies, want 6", len(policies.Items))
 	}
 	var quota corev1.ResourceQuota
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "fb-shop-dev", Name: "flyerbase-environment"}, &quota); err != nil {
