@@ -57,7 +57,11 @@ else
 fi
 wait_port 127.0.0.1 8091
 wait_port 127.0.0.1 8092
+wait_port 127.0.0.1 8093
 sleep 2 # first health checks
+
+cd test/firebase-sdks
+node --test --test-timeout=120000 dead.test.mjs
 
 # Kill the second replica mid-run, without warning: its open streams and
 # WebChannel sessions break, and the SDKs have to carry on through the others.
@@ -65,5 +69,4 @@ sleep 2 # first health checks
 export KILLED=$logs/killed-at
 rm -f "$KILLED"
 ( sleep "$kill_after"; node -p 'Date.now()' > "$KILLED"; kill -9 "${replica[1]}"; echo "killed replica 127.0.0.3 after ${kill_after}s" ) &
-cd test/firebase-sdks
 npm test

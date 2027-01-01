@@ -204,6 +204,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Listing the collections below a document (`GET /v1/collections`, `listCollections` of
   Firestore's server SDKs) took longer the more documents the database had. It takes a
   few milliseconds now, however many there are.
+- A Firestore commit of more than 64 KiB failed with `UNKNOWN` if the gateway first tried a
+  replica that had just died. It says `UNAVAILABLE` now, and Firebase's server SDKs send
+  the commit again by themselves.
 - Services notice within 30 seconds that a NATS or Postgres server is gone without a word, as
   when its machine or zone fails. They waited up to 6 minutes for NATS and 15 for Postgres.
 - The data service no longer hangs when its start fails: an index build that waited for an
