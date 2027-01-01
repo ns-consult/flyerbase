@@ -29,7 +29,8 @@ const call = async (method, path, body) => {
   if (!res.ok) stop(`${res.status} ${await res.text()}`);
   return res.status === 204 ? undefined : res.json().catch(() => undefined);
 };
-const list = async () => (await call("POST", "/v1/query", { collection: "items", limit: 200 })).documents;
+// "strong" waits for what was just written, so that a list after a change has it.
+const list = async () => (await call("POST", "/v1/query", { collection: "items", limit: 200, consistency: "strong" })).documents;
 
 // What the assistant has seen, so `wait` only wakes for what people did since.
 const seenFile = join(state, "seen.json");
