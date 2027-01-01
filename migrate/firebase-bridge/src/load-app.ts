@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { configWithBucket } from "./run-function.js";
+import { configWithBucket } from "./firebase-config.js";
 
 /** The file of an app's module, given that or the folder of its package. */
 export function moduleFile(path: string): string {

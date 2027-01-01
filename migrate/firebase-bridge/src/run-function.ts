@@ -4,11 +4,11 @@
 // app's own firebase-functions makes the snapshots out of it, so their values
 // are of the classes that the app imports.
 
-import { readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
-import { join } from "node:path";
 import { decodeData, Timestamp, type Data } from "@flyerbase/web";
-import { documentEventData, type EventDocument } from "./firestore-event.js";
+import { endpointOf, isFirstGen, type Endpoint } from "./endpoint.js";
+import { configOfProject } from "./firebase-config.js";
+import { documentEventData, documentEventJSON, type EventDocument } from "./firestore-event.js";
 import { RefPath } from "./firestore.js";
 import { normTime } from "./mirror.js";
 
@@ -63,42 +63,36 @@ export interface Runnable {
 }
 
 type AnyFunction = ((...args: unknown[]) => unknown) & {
-  __endpoint?: {
-    platform?: string;
-    scheduleTrigger?: unknown;
-    taskQueueTrigger?: unknown;
-    eventTrigger?: { eventType?: string; eventFilters?: Record<string, unknown>; eventFilterPathPatterns?: Record<string, unknown> };
-    [trigger: string]: unknown;
-  };
-  run?: (request: unknown) => unknown;
+  run?: (...args: unknown[]) => unknown;
 };
 
 /** What an app's module exports under name, ready to run. Throws an error that names what is wrong with it. */
 export function runnable(name: string, exported: unknown, decodes = false): Runnable {
   const fn = exported as AnyFunction;
-  const endpoint = typeof exported === "function" ? fn.__endpoint : undefined;
-  if (endpoint?.platform === "gcfv2") {
-    if (endpoint.scheduleTrigger) return schedule(fn);
-    if (endpoint.taskQueueTrigger) return onTask(fn);
-    const type = endpoint.eventTrigger?.eventType ?? "";
+  const endpoint = endpointOf(exported);
+  if (endpoint?.platform === "gcfv2" || isFirstGen(endpoint)) {
+    const first = isFirstGen(endpoint);
+    if (endpoint!.scheduleTrigger) return first ? firstSchedule(fn) : schedule(fn);
+    if (endpoint!.taskQueueTrigger) return onTask(fn, first);
+    const type = endpoint!.eventTrigger?.eventType ?? "";
     const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
-    if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, kind, decodes);
-    if (type === messagePublished) return onMessage(fn);
+    if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, endpoint!, kind, decodes);
+    if (type === messagePublished) return onMessage(fn, first);
     const change = type.startsWith(storageEvent) ? type.slice(storageEvent.length) : "";
-    if (Object.hasOwn(objectKinds, change)) return onObject(fn, change);
+    if (Object.hasOwn(objectKinds, change)) return onObject(fn, change, first);
     if (Object.hasOwn(noObjectKinds, change)) {
       throw new Error(`${name} is made with ${noObjectKinds[change]}, which is not supported: Flyerbase has no such event, only those for ${Object.values(objectKinds).join(" and ")}`);
     }
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, with onMessagePublished of firebase-functions/v2/pubsub, or with onCall of firebase-functions/v2/https`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, with onMessagePublished of firebase-functions/v2/pubsub, or with onCall of firebase-functions/v2/https, or with their like in firebase-functions/v1`,
   );
 }
 
 function describe(exported: unknown): string {
   if (typeof exported !== "function") return exported === null ? "null" : `of type ${typeof exported}`;
-  const endpoint = (exported as AnyFunction).__endpoint;
+  const endpoint = endpointOf(exported);
   if (!endpoint) return "a plain function";
   const trigger = endpoint.eventTrigger?.eventType ?? Object.keys(endpoint).find((k) => k.endsWith("Trigger")) ?? "unknown";
   return `a ${endpoint.platform === "gcfv1" ? "1st gen " : ""}Firebase function with the trigger ${trigger}`;
@@ -119,9 +113,9 @@ export async function decodesParams(require: (id: string) => unknown): Promise<b
   return id === "%";
 }
 
-function onDocument(fn: AnyFunction, kind: string, decodes: boolean): Runnable {
+function onDocument(fn: AnyFunction, endpoint: Endpoint, kind: string, decodes: boolean): Runnable {
   const { name, takes } = documentKinds[kind];
-  const trigger = fn.__endpoint!.eventTrigger!;
+  const trigger = endpoint.eventTrigger!;
   const declared = trigger.eventFilterPathPatterns?.document ?? trigger.eventFilters?.document;
   // A path can be a parameter of the app (defineString), which has its value once the app is loaded.
   const given = typeof declared === "string" ? declared : (declared as { value?(): unknown } | undefined)?.value?.();
@@ -136,6 +130,10 @@ function onDocument(fn: AnyFunction, kind: string, decodes: boolean): Runnable {
       const path = e.subject.startsWith("documents/") ? e.subject.slice("documents/".length) : "";
       if (!path) throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not a document's: documents/{path}`);
       if (!fits(path)) throw new BadEvent(`the document ${path} doesn't fit the function's path ${pattern}`);
+      if (isFirstGen(endpoint)) {
+        const { name: resource, oldValue = {}, value = {} } = images(e, change, path);
+        return firstCall(fn, e, `google.firestore.document.${firstKinds[kind]}`, "firestore.googleapis.com", resource, documentEventJSON({ oldValue, value }));
+      }
       const event = toFirebase(e, kind, change, path, decodes);
       return async () => void (await fn(event));
     },
@@ -154,10 +152,11 @@ function pathMatcher(pattern: string): (path: string) => boolean {
   return (path) => whole.test(`/${path}`);
 }
 
-/** The event that Firebase sends for the change. */
-function toFirebase(e: CloudEvent, kind: string, change: string, path: string, decodes: boolean): Record<string, unknown> {
-  const project = process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
-  const database = `projects/${project}/databases/(default)`;
+const projectOf = (e: CloudEvent): string => process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
+
+/** The document's name, and the document before the change and after it, as far as there is one. */
+function images(e: CloudEvent, change: string, path: string): { name: string; oldValue?: EventDocument; value?: EventDocument } {
+  const name = `projects/${projectOf(e)}/databases/(default)/documents/${path}`;
   const [second, fraction] = normTime(e.time).split(/[.Z]/);
   const time = new Timestamp(Date.parse(`${second}Z`) / 1000, Number(fraction));
   const image = (key: "old" | "new"): EventDocument => {
@@ -166,12 +165,23 @@ function toFirebase(e: CloudEvent, kind: string, change: string, path: string, d
     if (!isMap(data)) throw new BadEvent(`the event's ${key} is not a document`);
     if (!isMap(types)) throw new BadEvent("the event's types is not a map");
     // Flyerbase's events don't have the times of the documents, only their own.
-    return { name: `${database}/documents/${path}`, data: typed(data, types), time };
+    return { name, data: typed(data, types), time };
   };
+  return {
+    name,
+    ...(change === "created" ? {} : { oldValue: image("old") }),
+    ...(change === "created" || change === "updated" ? { value: image("new") } : {}),
+  };
+}
+
+/** The event that Firebase sends for the change. */
+function toFirebase(e: CloudEvent, kind: string, change: string, path: string, decodes: boolean): Record<string, unknown> {
+  const project = projectOf(e);
+  const { oldValue, value } = images(e, change, path);
   return {
     specversion: "1.0",
     id: e.id,
-    source: `//firestore.googleapis.com/${database}`,
+    source: `//firestore.googleapis.com/projects/${project}/databases/(default)`,
     type: firestoreEvent + kind,
     subject: e.subject,
     time: e.time,
@@ -182,10 +192,7 @@ function toFirebase(e: CloudEvent, kind: string, change: string, path: string, d
     database: "(default)",
     namespace: "(default)",
     document: decodes ? path.replaceAll("%", "%25") : path,
-    data: documentEventData({
-      ...(change === "created" ? {} : { oldValue: image("old") }),
-      ...(change === "created" || change === "updated" ? { value: image("new") } : {}),
-    }),
+    data: documentEventData({ oldValue, value }),
   };
 }
 
@@ -208,45 +215,28 @@ function typed(data: Data, types: Data): Data {
   return out;
 }
 
-/** The bucket of a file function that names none, in an app that has no default one. */
-export const noBucket = "no-default-bucket";
-
-/**
- * What FIREBASE_CONFIG has to be while the app is loaded, if not what it is.
- * A file function that names no bucket throws while it is made if
- * firebase-functions finds no default one, though none is ever compared.
- */
-export function configWithBucket(env: NodeJS.ProcessEnv): string | undefined {
-  let config: Record<string, unknown> = {};
-  let given = env.FIREBASE_CONFIG;
-  if (given) {
-    try {
-      if (!given.startsWith("{")) given = readFileSync(join(env.PWD ?? "", given), "utf8"); // as firebase-functions does
-      config = JSON.parse(given) as Record<string, unknown>;
-    } catch {
-      return undefined; // firebase-functions says what is wrong with it
-    }
-  } else if (env.GCLOUD_PROJECT) {
-    return undefined; // it takes the project's then
-  }
-  return config.storageBucket ? undefined : JSON.stringify({ ...config, storageBucket: noBucket });
-}
-
 /** A file function, which gets the files that the trigger of its Function names, whatever bucket is in its options. */
-function onObject(fn: AnyFunction, kind: string): Runnable {
+function onObject(fn: AnyFunction, kind: string, first: boolean): Runnable {
   const name = objectKinds[kind];
   return {
     what: name,
     prepare(e) {
       if (e.type !== objectEvent + kind) throw new BadEvent(`${name} doesn't take an event of type ${e.type}`);
       const event = toStorageEvent(e, kind);
+      if (first) {
+        process.env.FIREBASE_CONFIG ||= configOfProject(projectOf(e)); // it asks for the default bucket at every event
+        const { bucket, name, size, generation = "", timeCreated } = event.data;
+        return firstCall(fn, e, `google.storage.object.${firstKinds[kind]}`, "storage.googleapis.com", `projects/_/buckets/${bucket}/objects/${name}`, {
+          ...event.data, kind: "storage#object", id: `${bucket}/${name}/${generation}`, size: String(size), updated: timeCreated,
+        });
+      }
       return async () => void (await fn(event));
     },
   };
 }
 
 /** The event that Firebase sends for a file. What Flyerbase doesn't know of the file is left out. */
-function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
+function toStorageEvent(e: CloudEvent, kind: string) {
   const payload = isMap(e.data) ? e.data : {};
   const text = (key: string): string | undefined => {
     const v = payload[key];
@@ -286,26 +276,30 @@ function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
 }
 
 /** A function of a topic, which gets the messages of the topic that the trigger of its Function names, whatever topic is in its code. */
-function onMessage(fn: AnyFunction): Runnable {
+function onMessage(fn: AnyFunction, first: boolean): Runnable {
   return {
     what: "onMessagePublished",
     prepare(e) {
       if (e.type !== topicPublished) throw new BadEvent(`onMessagePublished doesn't take an event of type ${e.type}`);
       const event = toMessageEvent(e);
+      if (first) {
+        const { data, attributes } = event.data.message;
+        return firstCall(fn, e, "google.pubsub.topic.publish", "pubsub.googleapis.com", event.source.replace("//pubsub.googleapis.com/", ""), { data, attributes });
+      }
       return async () => void (await fn(event));
     },
   };
 }
 
 /** The event that Firebase sends for a message. Pub/Sub has only bytes, so a payload that is JSON comes as its text in base64. */
-function toMessageEvent(e: CloudEvent): Record<string, unknown> {
+function toMessageEvent(e: CloudEvent) {
   const { topic, message } = e.data as Data;
   if (typeof topic !== "string" || e.subject !== `topics/${topic}`) throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not that of the event's topic: topics/{topic}`);
   if (!isMap(message)) throw new BadEvent("the event has no message");
   const { json, data, attributes = {}, messageId = e.id, publishTime = e.time } = message;
   if (data !== undefined && typeof data !== "string") throw new BadEvent("the message's data is not base64");
   if (!isMap(attributes)) throw new BadEvent("the message's attributes is not a map");
-  const project = process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
+  const project = projectOf(e);
   return {
     specversion: "1.0",
     id: e.id,
@@ -323,6 +317,27 @@ function toMessageEvent(e: CloudEvent): Record<string, unknown> {
       },
       // Each Function has a subscription of its own.
       subscription: `projects/${project}/subscriptions/${process.env.FLYERBASE_FUNCTION || topic}`,
+    },
+  };
+}
+
+/** The kinds of events as the 1st generation names them. */
+const firstKinds: Record<string, string> = { created: "create", updated: "update", deleted: "delete", written: "write", finalized: "finalize" };
+
+/** The call of a 1st gen function, which gets the data of an event and its context. */
+function firstCall(fn: AnyFunction, e: CloudEvent, eventType: string, service: string, name: string, data: unknown): () => Promise<void> {
+  process.env.GCLOUD_PROJECT ||= projectOf(e); // it asks for this at every event
+  const context = { eventId: e.id, timestamp: e.time, eventType, resource: { service, name } };
+  return async () => void (await fn(data, context));
+}
+
+/** A 1st gen schedule, which Firebase fires with a message of a topic of its own. */
+function firstSchedule(fn: AnyFunction): Runnable {
+  return {
+    what: "onRun",
+    prepare(e) {
+      if (e.type !== scheduleFired) throw new BadEvent(`onRun doesn't take an event of type ${e.type}`);
+      return firstCall(fn, e, "google.pubsub.topic.publish", "pubsub.googleapis.com", `projects/${projectOf(e)}/topics/firebase-schedule-${e.subject.replace(/^schedules\//, "")}`, {});
     },
   };
 }
@@ -437,7 +452,7 @@ function retryCountOf(attempt: string): number {
  * options do nothing: the Function file has the rate and the tries, and
  * deliveries are not queued or throttled here.
  */
-function onTask(fn: AnyFunction): Runnable {
+function onTask(fn: AnyFunction, first: boolean): Runnable {
   let started: Promise<void> | undefined;
   const start = () => {
     if (!started) {
@@ -461,14 +476,15 @@ function onTask(fn: AnyFunction): Runnable {
         "x-cloudtasks-taskretrycount": String(retryCount),
         "x-cloudtasks-tasketa": e.time,
       };
-      const request = {
-        data: e.data,
+      const context = {
         queueName,
         id: e.id,
         scheduledTime: e.time,
         retryCount,
         headers,
       };
+      if (first) return async () => void (await fn.run!(e.data, context));
+      const request = { data: e.data, ...context };
       return async () => {
         await start();
         const run = typeof fn.run === "function" ? fn.run : fn;

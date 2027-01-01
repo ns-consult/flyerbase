@@ -13,8 +13,9 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exportedFunctions } from "./codebase.js";
+import { configWithBucket } from "./firebase-config.js";
 import { callable, callServer, hideTokens, readCheckedTokens } from "./run-callable.js";
-import { configWithBucket, decodesParams, functionServer, runnable } from "./run-function.js";
+import { decodesParams, functionServer, runnable } from "./run-function.js";
 
 function stop(message: string, err?: unknown): never {
   console.error(`run-function: ${message}`, ...(err === undefined ? [] : [err]));
@@ -56,10 +57,10 @@ const grouped = name.includes(".") ? exportedFunctions(app).get(name) : undefine
 if (!has(app) && !has(commonJS) && !grouped) stop(`the module ${modulePath} doesn't export ${name}`);
 
 const exported = has(app) ? app[name] : (grouped ?? commonJS![name]);
-const call = callable(exported);
 let server: Server;
 let what = "onCall";
 try {
+  const call = callable(exported);
   if (call) {
     hideTokens();
     server = callServer(name, call, process.env);

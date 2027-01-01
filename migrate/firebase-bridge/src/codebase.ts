@@ -4,7 +4,9 @@
 
 import { callable } from "./run-callable.js";
 import { requestFunction } from "./run-request.js";
-import { noBucket, runnable } from "./run-function.js";
+import { endpointOf } from "./endpoint.js";
+import { noBucket } from "./firebase-config.js";
+import { runnable } from "./run-function.js";
 
 export interface CodebaseOptions {
   /** The image with the kit and the app, for all functions. Either this or source. */
@@ -129,7 +131,7 @@ export function codebase(module: Values, o: CodebaseOptions): Codebase {
 type Note = (text: string) => void;
 
 function resource(name: string, exported: string, fn: unknown, o: CodebaseOptions, note: Note): FunctionResource {
-  const endpoint = settled((fn as { __endpoint: Values }).__endpoint) as Values;
+  const endpoint = settled(endpointOf(fn)) as Values;
   const isCall = callable(fn) !== undefined;
   const isRequest = requestFunction(fn) !== undefined;
   if (!isCall && !isRequest) runnable(exported, fn); // throws if the kit can't run it
@@ -174,6 +176,8 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
   if (typeof endpoint.minInstances === "number") scaling.minScale = endpoint.minInstances;
   if (endpoint.maxInstances) scaling.maxScale = endpoint.maxInstances;
   if (endpoint.concurrency) scaling.concurrency = endpoint.concurrency;
+  // An instance of the 1st generation never has two events at once, and its code may count on that.
+  if (endpoint.platform === "gcfv1") scaling.concurrency = 1;
   if (Object.keys(scaling).length > 0) spec.scaling = scaling;
 
   if (isCall || isRequest) {

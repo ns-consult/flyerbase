@@ -5,6 +5,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
+import { endpointOf } from "./endpoint.js";
 import { BadToken, NoKeys, tokenCheck } from "./id-token.js";
 
 /** The request and the answer of express, as far as this reads them. */
@@ -51,10 +52,9 @@ export function readCheckedTokens(): () => void {
   };
 }
 
-/** The export, if it is an onCall function of firebase-functions/v2/https. */
+/** The export, if it is an onCall function. */
 export function callable(exported: unknown): Callable | undefined {
-  const endpoint = typeof exported === "function" ? (exported as { __endpoint?: { platform?: string; callableTrigger?: unknown } }).__endpoint : undefined;
-  return endpoint?.platform === "gcfv2" && endpoint.callableTrigger ? (exported as Callable) : undefined;
+  return endpointOf(exported)?.callableTrigger ? (exported as Callable) : undefined;
 }
 
 /** The server that runs an onCall function. Throws an error that says what is missing in the environment. */
