@@ -74,8 +74,9 @@ traffic that we pay for.
 - The sandbox nodes go to zero when idle. Somebody who calls the first function then waits for a machine,
   which has to be measured. One Spot machine that always runs avoids it, for roughly 14 to 21 dollars
   a month at the $0.02 to $0.03 an hour that price lists of 2026 show for a `t2d-standard-2`.
-- Traffic out of the cluster has no cap in Kubernetes. Before strangers get functions, it has to
-  go through something that counts it, or one app can make a bill.
+- An app's functions send at most 10 Mbit/s (`kubernetes.io/egress-bandwidth`), after a first 270 MB for each new pod that
+  Kubernetes lets through at full speed. That is at most about 3.2 TB a month for an app that never sleeps, so it slows a bill and doesn't
+  end it: before strangers get functions, something has to count. A cluster whose network doesn't know the annotation ignores it.
 - No triggers on documents, files or schedules yet. They need the dispatcher in each app, and a way to wake for a schedule.
 - A function that never gives the processor back is restarted after a minute, and the app's other functions with it.
 
@@ -92,15 +93,18 @@ ordinary pod, which reached it, except those in the other app's namespace, whose
 | Use up memory, or start processes without end | the pod is stopped at its 256 MiB and starts again. Callers got an empty 200 after 65 seconds, and now get a 504 |
 | A loop without end, 400 calls that are never answered | half a CPU at most; too many calls get a 429 |
 | Print without end | 1.1 GB of logs in 13 seconds, then the pod is stopped |
+| Send without end | 15 MB took 0.1 seconds, and with the cap 12.6, once the first 270 MB were used |
 
-During the last four the other app's function was called twice a second. It always answered, in under 25 ms.
+During the four before the last the other app's function was called twice a second. It always answered, in under 25 ms.
 
 With the packages of Stripe, OpenAI and Zod a new pod answers after 4 to 5 seconds on a machine that is ready, and so does
 an app that slept. It uses 78 MB, gVisor included, and reserves 128 MiB and a twentieth of a CPU.
 
 ## Before it goes live
 
-- A cap on the traffic out of a function, and its logs kept out of the cloud's logging, which bills for them.
+- Whether the cluster's network keeps to the cap on outgoing traffic. Google doesn't say so for GKE.
+- The functions' logs kept out of the cloud's logging, which bills for them. Owners read them from the
+  controller ([Logs of an app's functions](../projects.md#logs-of-an-apps-functions)), not from there.
 - The same attacks on the real cluster, whose network policies and metadata server are other ones, from apps of our own.
 - How long the first call waits when the sandbox nodes are at zero.
 
