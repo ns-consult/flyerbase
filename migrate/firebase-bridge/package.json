@@ -40,6 +40,10 @@
     "./auth": {
       "types": "./dist/src/auth.d.ts",
       "default": "./dist/src/auth.js"
+    },
+    "./tasks": {
+      "types": "./dist/src/tasks.d.ts",
+      "default": "./dist/src/tasks.js"
     }
   }
 }

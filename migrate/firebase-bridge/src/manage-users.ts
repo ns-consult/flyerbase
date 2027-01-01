@@ -3,8 +3,7 @@
 // "Managing users from a server"). What the Auth API can't do is an error: it
 // must never look done.
 
-import { readFile } from "node:fs/promises";
-import { exchangedToken } from "./token.js";
+import { podToken } from "./token.js";
 
 /** Why a call failed. The codes are Firebase's. */
 export class AuthError extends Error {
@@ -268,8 +267,7 @@ export class Users {
 function connect(opts: UsersOptions): { url: string; token: () => Promise<string> } {
   const url = (opts.url ?? process.env.FLYERBASE_AUTH_URL ?? "").replace(/\/+$/, "");
   if (!url) throw new Error("getAuth needs FLYERBASE_AUTH_URL, the address of the Auth API");
-  const file = process.env.FLYERBASE_SA_TOKEN_FILE ?? "/var/run/secrets/flyerbase/token";
-  return { url, token: opts.token ?? exchangedToken(url, () => readFile(file, "utf8")) };
+  return { url, token: opts.token ?? podToken(url) };
 }
 
 function text(name: string, value: unknown): string {

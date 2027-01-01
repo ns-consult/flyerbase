@@ -155,6 +155,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `getAuth()` of the bridge kit looks after users from server code under Firebase's names, such as `createUser`,
   `setCustomUserClaims` and `deleteUser`, over the Auth API
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
+- `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
+  names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

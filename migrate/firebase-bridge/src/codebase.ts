@@ -7,7 +7,10 @@ import { callable } from "./run-callable.js";
 import { requestFunction } from "./run-request.js";
 import { endpointOf, isMirroring } from "./endpoint.js";
 import { noBucket } from "./firebase-config.js";
+import { functionName } from "./function-name.js";
 import { runnable, userEvents, withoutAuth } from "./run-function.js";
+
+export { functionName };
 
 export interface CodebaseOptions {
   /** The image with the kit and the app, for all functions. Either this or source. */
@@ -58,20 +61,6 @@ type Values = Record<string, unknown>;
 
 /** The annotation with the name that the code exports a function under. */
 export const exportAnnotation = "flyerbase.dev/export";
-
-/**
- * The name of a Function for an export: placeOrder is place-order, HTMLToPdf is
- * html-to-pdf, and cleanUp in the group admin is admin-clean-up.
- */
-export function functionName(exported: string): string {
-  return exported
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .replace(/([A-Z])([A-Z][a-z])/g, "$1-$2")
-    .replace(/[._$]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .toLowerCase();
-}
 
 /** Every function in a module's exports, with the dotted path to it: groups are objects, as for `firebase deploy`. */
 export function exportedFunctions(module: Values): Map<string, unknown> {

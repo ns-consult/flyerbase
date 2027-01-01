@@ -625,7 +625,7 @@ Dependencies decide the order across products:
 | Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | [Public function](functions.md#public-functions) on Knative | A new address for its callers, or a [weighted route](#split-an-http-function) at the edge | Runs today, on a cluster with the edge installed |
-| Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
+| Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other. The bridge kit has a [`getFunctions().taskQueue()`](../migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched) for the code that adds tasks | Runs today |
 | Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
