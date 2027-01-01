@@ -321,7 +321,8 @@ the Secret `app-secrets` of its namespace. The file of an export has only their 
 
 With the component `deploy/environments/logs` beside those two, and the ClusterRole `flyerbase-logs` for your service,
 `GET /v1/environments/shop-prod/logs` gives the last 300 lines that the app's functions wrote, oldest first:
-`{"running", "lines": [{"time", "severity", "text"}]}`. It also says when they stopped by themselves, for example because
+`{"deployed", "running", "functions", "notes", "lines": [{"time", "severity", "text"}]}`. `functions` are the names that they
+answer to, and `notes` say what doesn't run and why. Both are from their start, so `functions` is `null` until then. It also says when they stopped by themselves, for example because
 they took too much memory. The lines go with the pod, so an app that sleeps has none. Where a secret's value is
 in a line, its name is shown instead. That helps against a slip, not against code that wants to give the value away.
 
@@ -341,7 +342,7 @@ The file has the rules, the types, the page, all documents with their history, t
 the key that signs people in. **Keep it like a password.** A project's [board](#a-board-for-each-project) is in
 it too, in the same way. It doesn't have:
 
-- Uploaded files in a bucket, functions, and what an archive already moved out of the event log.
+- Uploaded files in a bucket, and what an archive already moved out of the event log.
 - Passwords, which are in Keycloak. People who sign in by an email link or with Google need none.
 - The project's other environments, such as a beta with its own data.
 - Settings in the operator's `values.yaml`, such as who sends the mails and
@@ -394,7 +395,7 @@ Antigravity. Its `GUIDE.md` tells the agent how to work: it takes an item, build
 beta. You release it on the Release page, and can put an earlier release back there. `open` has to run meanwhile, at the
 same port: the agents' folders name it.
 
-The Data and People pages beside Swarm show [what is in the app](#see-and-change-an-apps-data) and in its beta, and who has signed in.
+The Data and People pages beside Swarm show [what is in the app](#see-and-change-an-apps-data) and in its beta, and who has signed in. Functions shows [what runs on the server](#see-an-apps-functions).
 
 The code is in `shop/.git/flyerbase/`, and a remote named `flyerbase` leads to it. `git pull flyerbase main` in `shop` gets what is
 released, and `git fetch flyerbase` what is on beta. This is for one person at a time, on one computer: two people who open the same app
@@ -426,6 +427,23 @@ What they put into the app stays.
 Both pages ask when you open or press something, and never by themselves, so an open tab doesn't keep
 an app awake. A program that serves the console's pages puts the environment's token in the header
 `X-App-Token` of `/boards/{project}/appdata/{environment}/...` at `flyerbase-boards`, and decides who may.
+
+### See an app's functions
+
+The console's Functions page shows the [functions](#functions-of-an-app) of the app and of its beta: which ones run, which
+can't and why, and the last 300 lines that they wrote. You can set and delete their secrets there. The
+page never shows a secret's value, and neither does any answer that it gets.
+
+Functions sleep with the app, and then there is nothing to read. The page asks when you open it or press Refresh.
+
+A program that serves the console's pages puts `functions` in the `project` of `/shared/config.json`, a list of
+`{"name", "at", "app"}` with the address of each environment as `app`. At `at` it answers these, and decides who may:
+
+| Under `at` | |
+|---|---|
+| `GET state` | What [the logs](#logs-of-an-apps-functions) have, and `secrets`, a list of `{"name", "set"}` |
+| `PUT secrets/{name}` | Sets one: `{"value"}` |
+| `DELETE secrets/{name}` | Deletes it |
 
 ## Create
 

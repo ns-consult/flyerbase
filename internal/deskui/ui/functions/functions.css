@@ -1,0 +1,12 @@
+.fnlist { list-style: none; margin: 0; padding: 0; }
+.fnlist li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #f2f4f7; }
+.fnlist li:first-child { border-top: 0; }
+.fnlist .name { min-width: 0; overflow-wrap: anywhere; }
+.fnlog { margin: 0; padding: 14px 16px; list-style: none; background: #14181f; color: #e4e7ec; border-radius: 10px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.5px; line-height: 1.6; overflow: auto; max-height: 480px; }
+.fnlog li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fnlog li.bad { color: #fda29b; }
+.fnlog time { color: #98a2b3; margin-right: 8px; }
+.fnset { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #f2f4f7; padding-top: 12px; }
+.fnset label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #475467; }
+.fnset .btn { text-align: center; }
+.fnset input { font: inherit; font-size: 14px; font-weight: 400; min-height: 38px; padding: 6px 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; }

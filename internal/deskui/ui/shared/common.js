@@ -122,7 +122,7 @@ function loadGoogle(slot) {
   }).catch(() => slot.replaceChildren(el("span", { class: "muted", text: "Google sign-in didn't load." })));
 }
 
-// askApp calls an environment of the project on show, at a place from config.project.data.
+// askApp calls an environment of the project on show, at a place from config.project.data or functions.
 // Whoever serves that says who may (internal/boards, data.go).
 async function askApp(at, method, path, body, headers) {
   const r = await fetch(`${at}/${path}`, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body && JSON.stringify(body) })
@@ -197,7 +197,8 @@ function linkHome() {
 // projectFrame puts the pages in a project that has other pages too, such as one of a
 // hosted service: its name in the header, its pages beside these, and of these only those
 // that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}],
-// people: {uid: name}, releases, data, dataWhy, list}: release/project.js, data/data.js and people/people.js have the last ones.
+// people: {uid: name}, releases, data, dataWhy, list, functions}: release/project.js, data/data.js,
+// people/people.js and functions/functions.js have the last ones.
 function projectFrame(p) {
   if (document.querySelector(".frame")) return;
   document.title = `${document.title === "Shared problem" ? "Roadmap" : document.title} · ${p.name}`;

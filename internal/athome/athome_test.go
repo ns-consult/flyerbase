@@ -70,6 +70,10 @@ func TestWhoGetsIn(t *testing.T) {
 		"the data with a tool's key":       {http.MethodGet, "/swarm/appdata/prod/v1/collections", home, bearer("codex.toolkey"), 403},
 		"a delete from another page":       {http.MethodDelete, "/swarm/appdata/prod/v1/documents/a/b", home, from("http://evil.example"), 403},
 		"the data of no such environment":  {http.MethodGet, "/swarm/appdata/board/v1/collections", home, in, 404},
+		"the functions without the cookie": {http.MethodGet, "/swarm/appfunctions/prod/state", home, nil, 403},
+		"a secret from another page":       {http.MethodPut, "/swarm/appfunctions/prod/secrets/A", home, from("http://evil.example"), 403},
+		"a secret with a tool's key":       {http.MethodPut, "/swarm/appfunctions/prod/secrets/A", home, bearer("codex.toolkey"), 403},
+		"the functions of the board":       {http.MethodGet, "/swarm/appfunctions/board/state", home, in, 404},
 		"a tool's key on a page":           {http.MethodGet, "/releases", home, bearer("codex.toolkey"), 403},
 	} {
 		if w := do(c.method, c.at, c.host, c.set); w.Code != c.want {

@@ -1,6 +1,7 @@
 package environments
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,5 +46,23 @@ func TestEnded(t *testing.T) {
 	}
 	if l := ended(&corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 3}); !strings.Contains(l.Text, "exit code 3") {
 		t.Error(l)
+	}
+}
+
+func TestWhatRuns(t *testing.T) {
+	at := "2027-01-01T05:00:00Z "
+	lines, err := readLog(strings.NewReader(at+"the app's own\n"+at+"note: nightly isn't made with onCall or onRequest, and only those run here\n"+at+"functions: admin-cleanUp, pay\n"+at+"note: late stderr\n2027-01-01T05:00:09Z note: the app's\n2027-01-01T05:00:09Z functions: no\n"), hider(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, notes, ok := whatRuns(lines)
+	if !ok || !slices.Equal(names, []string{"admin-cleanUp", "pay"}) || len(notes) != 2 || !strings.HasPrefix(notes[0], "nightly isn't") {
+		t.Errorf("%q, %q, %v", names, notes, ok)
+	}
+	if names, _, ok := whatRuns([]LogLine{{Text: "functions: none"}}); !ok || names == nil || len(names) != 0 {
+		t.Errorf("%q, %v", names, ok)
+	}
+	if _, _, ok := whatRuns(lines[:1]); ok {
+		t.Error("it is known before they said it")
 	}
 }
