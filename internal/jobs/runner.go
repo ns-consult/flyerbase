@@ -66,6 +66,9 @@ func (rn *Runner) Run(ctx context.Context) error {
 		case en, ok := <-w.Updates():
 			switch {
 			case !ok:
+				if err := ctx.Err(); err != nil { // which ends the watch as well
+					return err
+				}
 				return errors.New("the watch of the runs has ended")
 			case en == nil: // all that was there has been read
 				loaded = true
