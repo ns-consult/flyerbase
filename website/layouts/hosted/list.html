@@ -1,0 +1,49 @@
+{{ define "main" }}
+{{/* Flyerbase Cloud: the journey from this site to a first hosted app. The text
+     is in data/hosted.yaml. Every button goes to params.hosted.url, and its label
+     follows params.hosted.open. */}}
+{{ $d := hugo.Data.hosted }}
+{{ $h := site.Params.hosted }}
+{{ $open := and $h $h.open }}
+{{ $label := cond $open "Create an app" "Ask for early access" }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <p class="fb-pill">Flyerbase Cloud · {{ cond $open "hosted by us" "early access, by invitation" }}</p>
+    <h1 class="fb-hero__title">Name an app. <span class="fb-grad">It's online in a minute.</span></h1>
+    <p class="fb-hero__lead">We run Flyerbase for you. Your app starts with sign-in, a database, rules and a roadmap, and the AI tools you already use build the rest. Nothing to install, and no Kubernetes of your own.</p>
+    <div class="fb-hero__actions">
+      <a class="btn btn-lg fb-btn-primary" href="{{ $h.url }}">{{ $label }} <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i></a>
+    </div>
+    <p class="fb-hero__alt">Rather run it yourself? <a href="{{ relref . "/start" }}">Start on your own machine with one prompt</a>.</p>
+  </div>
+</section>
+
+<section class="fb-section" id="journey">
+  <div class="container">
+    <h2 class="fb-section__title">From here to your first app</h2>
+    <ol class="fb-journey">
+      {{ range $d.steps }}
+      <li>
+        <span class="fb-journey__icon" aria-hidden="true"><i class="{{ .icon }}"></i></span>
+        <div>
+          <h3>{{ if and $open .open_title }}{{ .open_title }}{{ else }}{{ .title }}{{ end }}</h3>
+          <p>{{ if and $open .open_text }}{{ .open_text }}{{ else }}{{ .text }}{{ end }}</p>
+        </div>
+      </li>
+      {{ end }}
+    </ol>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="early">
+  <div class="container fb-start__needs">
+    <h2 class="fb-section__title">What to know first</h2>
+    <ul>
+      {{ range $d.early }}<li>{{ . }}</li>{{ end }}
+    </ul>
+    <p><a class="btn btn-lg fb-btn-primary" href="{{ $h.url }}">{{ $label }} <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i></a></p>
+    <p>See how a roadmap gets built on <a href="{{ relref . "/contribute" }}">the swarm page</a>, or what is underneath in <a href="{{ relref . "/framework" }}">the framework</a>.</p>
+  </div>
+</section>
+{{ end }}

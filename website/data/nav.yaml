@@ -12,6 +12,7 @@ groups:
   - name: Build
     links:
       - { name: Try it out, url: /start/, icon: fa-solid fa-play }
+      - { name: Hosted, url: /hosted/, icon: fa-solid fa-cloud }
       - { name: Docs, url: /docs/, icon: fa-solid fa-book, section: true }
       - { name: Quickstart, url: /docs/guides/quickstart/, icon: fa-solid fa-bolt }
       - { name: Architecture, url: /docs/architecture/spec/, icon: fa-solid fa-sitemap }
