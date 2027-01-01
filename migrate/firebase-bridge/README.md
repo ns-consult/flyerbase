@@ -705,6 +705,7 @@ second the name that it exports the function under. The program listens on
 | `onObjectDeleted` | `object.v1.deleted` |
 | `onSchedule` | `schedule.v1.fired` |
 | `onTaskDispatched` | `task.v1.dispatched` |
+| `onMessagePublished` | `topic.v1.published` |
 | `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. With any other export the program
@@ -758,6 +759,9 @@ What the function gets, and what it doesn't:
 - `GCLOUD_PROJECT` is `FLYERBASE_PROJECT` if it isn't set. What the function reads
   and writes with the Admin SDK goes where that is configured to go: to Flyerbase
   with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
+- A [topic](../../docs/functions.md#topics)'s message that was published as `json` has its text in
+  `message.data` too, in base64, as Pub/Sub has it. `orderingKey` is always empty, and
+  `messageId` isn't a number.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
 
@@ -970,6 +974,7 @@ stays. A webhook's sender needs the new host.
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
+| `onMessagePublished` | `trigger.topic`, with the topic's name. Its publishers [change](../../docs/migrating-from-firebase.md#move-a-pubsub-topic) |
 | `retryConfig` of a task queue | `delivery.maxDeliver`, 3 without `maxAttempts` as on Firebase, and `delivery.backoff` |
 | `rateLimits` of a task queue | `delivery.maxInFlight` and `delivery.rateLimit`. The rate is for each replica of the dispatcher |
 
@@ -984,7 +989,7 @@ there too. Both files end up readable in the `Function`, so keep passwords in se
 `--leave-out cleanUp` makes no function for an export.
 
 If an export can't run on Flyerbase, such as a function of the first generation or
-one for Pub/Sub, the program names each and writes nothing. `--leave-out` goes on without them.
+one that blocks a sign-in (`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.

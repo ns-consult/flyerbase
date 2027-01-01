@@ -235,6 +235,10 @@ function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note)
       if (!filters.bucket || filters.bucket === noBucket) throw new Error("names no bucket: name it in the function's options, or in FIREBASE_CONFIG as storageBucket");
       const bucket = o.buckets?.[filters.bucket] ?? filters.bucket;
       spec.trigger = { storage: { bucket, events: [kind] } };
+    } else if (event.eventType === "google.cloud.pubsub.topic.v1.messagePublished") {
+      const { topic } = filters;
+      if (!/^[A-Za-z][A-Za-z0-9._~+%-]{2,254}$/.test(topic ?? "")) throw new Error(`the topic ${text(topic ?? "")}: a topic's name has 3 to 255 letters, digits and -_.~+%, a letter first`);
+      spec.trigger = { topic: { name: topic } };
     } else {
       throw new Error(`no trigger is known for events of the type ${event.eventType}`);
     }

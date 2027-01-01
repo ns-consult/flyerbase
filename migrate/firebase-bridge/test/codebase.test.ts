@@ -42,7 +42,7 @@ describe("a codebase as Functions", () => {
     assert.equal(r.stdout, readFileSync(golden, "utf8"));
     const notes = r.stderr.split("\n").filter((l) => l.startsWith("note: "));
     assert.equal(notes.length, 6, r.stderr);
-    assert.match(notes.join("\n"), /admin\.audit\.onAny, admin\.cleanUp, .*, webhook: region: \["europe-west1"\] has no counterpart/);
+    assert.match(notes.join("\n"), /admin\.audit\.onAny, admin\.cleanUp, .*, webhook, welcome: region: \["europe-west1"\] has no counterpart/);
     assert.match(notes.join("\n"), /insideOnly: invoker/);
     assert.match(notes.join("\n"), /onGone: vpcConnector/);
     assert.match(notes.join("\n"), /onOrder: labels/);
@@ -62,12 +62,15 @@ describe("a codebase as Functions", () => {
 
   test("nothing is written if one export can't run", async () => {
     const { onMessagePublished } = await import("firebase-functions/v2/pubsub");
+    const { beforeUserCreated } = await import("firebase-functions/v2/identity");
     const { onObjectFinalized } = await import("firebase-functions/v2/storage");
     process.env.FIREBASE_CONFIG ??= "{}";
-    const out = codebase({ hears: onMessagePublished("news", () => {}), helper: () => 1, text: "x" }, { image, app: "/app", codebase: "shop" });
+    const out = codebase({ vets: beforeUserCreated(() => {}), helper: () => 1, text: "x" }, { image, app: "/app", codebase: "shop" });
     assert.equal(out.functions.length, 0);
     assert.equal(out.refused.length, 1);
-    assert.match(out.refused[0], /^hears: .*messagePublished/);
+    assert.match(out.refused[0], /^vets: .*blockingTrigger/);
+    const badTopic = codebase({ hears: onMessagePublished("projects/p/topics/news", () => {}) }, { image, app: "/app", codebase: "shop" });
+    assert.match(badTopic.refused[0], /^hears: the topic "projects\/p\/topics\/news": a topic's name has/);
     const noBucket = codebase({ f: onObjectFinalized({ bucket: "no-default-bucket" }, () => {}) }, { image, app: "/app", codebase: "shop" });
     assert.match(noBucket.refused[0], /names no bucket/);
   });

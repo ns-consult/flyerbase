@@ -16,8 +16,10 @@ const documentEvent = "dev.flyerbase.document.v1.";
 const scheduleFired = "dev.flyerbase.schedule.v1.fired";
 const objectEvent = "dev.flyerbase.object.v1.";
 const taskDispatched = "dev.flyerbase.task.v1.dispatched";
+const topicPublished = "dev.flyerbase.topic.v1.published";
 const firestoreEvent = "google.cloud.firestore.document.v1.";
 const storageEvent = "google.cloud.storage.object.v1.";
+const messagePublished = "google.cloud.pubsub.topic.v1.messagePublished";
 
 /** The kinds of document functions, and the Flyerbase events that each takes. An erasure is a delete to every consumer (ADR-0014). */
 const documentKinds: Record<string, { name: string; takes: string[] }> = {
@@ -81,6 +83,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
     const type = endpoint.eventTrigger?.eventType ?? "";
     const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
     if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, kind, decodes);
+    if (type === messagePublished) return onMessage(fn);
     const change = type.startsWith(storageEvent) ? type.slice(storageEvent.length) : "";
     if (Object.hasOwn(objectKinds, change)) return onObject(fn, change);
     if (Object.hasOwn(noObjectKinds, change)) {
@@ -89,7 +92,7 @@ export function runnable(name: string, exported: unknown, decodes = false): Runn
   }
   throw new Error(
     `${name} is ${describe(exported)}, which is not supported: it has to be made with ` +
-      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, or with onCall of firebase-functions/v2/https`,
+      `${Object.values(documentKinds).map((k) => k.name).join(", ")} of firebase-functions/v2/firestore, with ${Object.values(objectKinds).join(" or ")} of firebase-functions/v2/storage, with onSchedule of firebase-functions/v2/scheduler, with onTaskDispatched of firebase-functions/v2/tasks, with onMessagePublished of firebase-functions/v2/pubsub, or with onCall of firebase-functions/v2/https`,
   );
 }
 
@@ -278,6 +281,48 @@ function toStorageEvent(e: CloudEvent, kind: string): Record<string, unknown> {
       ...(md5Hash && { md5Hash }),
       ...(generation && { generation }),
       timeCreated: text("timeCreated") ?? e.time,
+    },
+  };
+}
+
+/** A function of a topic, which gets the messages of the topic that the trigger of its Function names, whatever topic is in its code. */
+function onMessage(fn: AnyFunction): Runnable {
+  return {
+    what: "onMessagePublished",
+    prepare(e) {
+      if (e.type !== topicPublished) throw new BadEvent(`onMessagePublished doesn't take an event of type ${e.type}`);
+      const event = toMessageEvent(e);
+      return async () => void (await fn(event));
+    },
+  };
+}
+
+/** The event that Firebase sends for a message. Pub/Sub has only bytes, so a payload that is JSON comes as its text in base64. */
+function toMessageEvent(e: CloudEvent): Record<string, unknown> {
+  const { topic, message } = e.data as Data;
+  if (typeof topic !== "string" || e.subject !== `topics/${topic}`) throw new BadEvent(`the subject ${JSON.stringify(e.subject)} is not that of the event's topic: topics/{topic}`);
+  if (!isMap(message)) throw new BadEvent("the event has no message");
+  const { json, data, attributes = {}, messageId = e.id, publishTime = e.time } = message;
+  if (data !== undefined && typeof data !== "string") throw new BadEvent("the message's data is not base64");
+  if (!isMap(attributes)) throw new BadEvent("the message's attributes is not a map");
+  const project = process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
+  return {
+    specversion: "1.0",
+    id: e.id,
+    source: `//pubsub.googleapis.com/projects/${project}/topics/${topic}`,
+    type: messagePublished,
+    time: e.time,
+    ...(e.traceparent && { traceparent: e.traceparent }),
+    datacontenttype: "application/json",
+    data: {
+      message: {
+        data: json === undefined ? (data ?? "") : Buffer.from(JSON.stringify(json)).toString("base64"),
+        attributes,
+        messageId,
+        publishTime,
+      },
+      // Knative sets K_SERVICE to the Function's name: each has a subscription of its own.
+      subscription: `projects/${project}/subscriptions/${process.env.K_SERVICE || topic}`,
     },
   };
 }
