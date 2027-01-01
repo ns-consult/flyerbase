@@ -48,6 +48,7 @@ part may be left out:
   functions:
     codebase: shop
     files: [functions]              # files or directories of Function resources
+    env: .env                       # variables for all of them, and .env.E for environment E
     prune: true                     # delete the codebase's others
   sites:
     www: {dir: dist, config: firebase.json}
@@ -109,6 +110,7 @@ type appFile struct {
 		Codebase string   `json:"codebase"`
 		Files    []string `json:"files"`
 		Prune    bool     `json:"prune,omitempty"`
+		Env      string   `json:"env,omitempty"`
 	} `json:"functions,omitempty"`
 	Sites map[string]struct {
 		Dir    string `json:"dir"`
@@ -296,7 +298,11 @@ func (a *appDeploy) run(ctx context.Context, app *appFile, dir string) (*deployR
 		for i, name := range f.Files {
 			files[i] = in(name)
 		}
-		steps = append(steps, a.functions(f.Codebase, files, f.Prune))
+		var env []string
+		if f.Env != "" {
+			env = a.envFiles(in(f.Env))
+		}
+		steps = append(steps, a.functions(f.Codebase, files, env, f.Prune))
 	}
 	for _, name := range slices.Sorted(maps.Keys(app.Sites)) {
 		s := app.Sites[name]
@@ -647,9 +653,24 @@ func (a *appDeploy) rules(dir string) *step {
 		})
 }
 
-func (a *appDeploy) functions(codebase string, files []string, prune bool) *step {
+// envFiles are the file and, after it, the one of this environment beside it. Either may
+// be missing.
+func (a *appDeploy) envFiles(file string) []string {
+	var there []string
+	for _, f := range []string{file, file + "." + a.env} {
+		if _, err := os.Stat(f); err == nil {
+			there = append(there, f)
+		}
+	}
+	if len(there) == 0 {
+		return []string{file} // for the error
+	}
+	return there
+}
+
+func (a *appDeploy) functions(codebase string, files, env []string, prune bool) *step {
 	s := &step{}
-	d := &deployment{client: a.client, out: a.out, namespace: a.namespace, codebase: codebase, prune: prune,
+	d := &deployment{client: a.client, out: a.out, namespace: a.namespace, codebase: codebase, envFiles: env, prune: prune,
 		dryRun: a.dryRun, wait: a.timeout, poll: a.poll}
 	fns, err := d.read(files)
 	if err != nil {

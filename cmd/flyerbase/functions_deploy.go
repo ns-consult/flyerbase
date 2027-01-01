@@ -12,16 +12,20 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/dotenv"
+	"github.com/ns-consult/flyerbase/internal/functions"
 	"github.com/ns-consult/flyerbase/internal/localfn"
 )
 
@@ -39,6 +43,7 @@ type deployment struct {
 	out                 io.Writer
 	namespace, codebase string
 	only                []string // names of Functions or exports; empty is all
+	envFiles            []string
 	prune, takeOver     bool
 	dryRun              bool
 	wait, poll          time.Duration
@@ -55,6 +60,7 @@ func functionsDeployCmd(args []string, usage func(), stdout io.Writer) error {
 	flags.StringVar(&d.codebase, "codebase", "", "name of the codebase")
 	kubeContext := flags.String("context", "", "kubeconfig context")
 	only := flags.String("only", "", "only these functions, with commas between them")
+	flags.Var((*repeated)(&d.envFiles), "env-file", "file with variables for every function; may be repeated, and a later one wins")
 	flags.BoolVar(&d.prune, "prune", false, "delete the codebase's Functions that the files don't have")
 	flags.BoolVar(&d.takeOver, "take-over", false, "change Functions of another codebase or of none")
 	flags.BoolVar(&d.dryRun, "dry-run", false, "only say what would change")
@@ -89,7 +95,7 @@ func functionsDeployCmd(args []string, usage func(), stdout io.Writer) error {
 		return err
 	}
 	scheme := runtime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
+	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1alpha1.AddToScheme(scheme)); err != nil {
 		return err
 	}
 	if d.client, err = client.New(cfg, client.Options{Scheme: scheme}); err != nil {
@@ -155,7 +161,67 @@ func (d *deployment) read(paths []string) ([]*v1alpha1.Function, error) {
 	if len(out) == 0 {
 		return nil, errors.New("the files have no Function")
 	}
+	if err := d.addEnv(out); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, func(a, b *v1alpha1.Function) int { return cmp.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// addEnv gives each function the variables of the env files. What a function's own
+// file says about a variable stays.
+func (d *deployment) addEnv(fns []*v1alpha1.Function) error {
+	vars, err := dotenv.Files(d.envFiles...)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if functions.Reserved(name) {
+			return fmt.Errorf("%s: %s is set by the platform in every function", strings.Join(d.envFiles, ", "), name)
+		}
+		for _, fn := range fns {
+			if !slices.ContainsFunc(fn.Spec.Env, func(e corev1.EnvVar) bool { return e.Name == name }) {
+				fn.Spec.Env = append(fn.Spec.Env, corev1.EnvVar{Name: name, Value: vars[name]})
+			}
+		}
+	}
+	return nil
+}
+
+// unset are the functions' secrets that the namespace doesn't have, by function: such a
+// function would never start. Without the right to read Secrets, nobody can say.
+func (d *deployment) unset(ctx context.Context, fns []*v1alpha1.Function) (map[string]error, error) {
+	secrets := map[string]*corev1.Secret{}
+	out := map[string]error{}
+	for _, fn := range fns {
+		for _, e := range fn.Spec.Env {
+			ref := secretRef(e)
+			if ref == nil || (ref.Optional != nil && *ref.Optional) {
+				continue
+			}
+			secret, looked := secrets[ref.Name]
+			if !looked {
+				secret = &corev1.Secret{}
+				err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: ref.Name}, secret)
+				if apierrors.IsForbidden(err) {
+					secret = nil
+				} else if client.IgnoreNotFound(err) != nil {
+					return nil, err
+				}
+				secrets[ref.Name] = secret
+			}
+			if secret == nil {
+				continue
+			}
+			if _, ok := secret.Data[ref.Key]; !ok {
+				err := fmt.Errorf("the Secret %s has no %s", ref.Name, ref.Key)
+				if codebase, ours := strings.CutSuffix(ref.Name, secretsOf("")); ours {
+					err = fmt.Errorf("the secret %s isn't set: flyerbase functions secrets set %s -namespace %s -codebase %s", ref.Key, ref.Key, d.namespace, codebase)
+				}
+				out[fn.Name] = errors.Join(out[fn.Name], err)
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -190,7 +256,15 @@ func (d *deployment) plan(ctx context.Context, fns []*v1alpha1.Function) (*deplo
 		refused = append(refused, fmt.Errorf("%s: %w", fn.Name, err))
 		d.tell(fn.Name, partFailed, err.Error())
 	}
+	unset, err := d.unset(ctx, fns)
+	if err != nil {
+		return nil, err
+	}
 	for _, fn := range fns {
+		if err := unset[fn.Name]; err != nil {
+			refuse(fn, err)
+			continue
+		}
 		old := now[fn.Name]
 		if old != nil && old.Labels[codebaseLabel] != d.codebase && !d.takeOver {
 			of := "isn't of a codebase"

@@ -11,4 +11,5 @@ exports.webhook = { onPaid: onRequest((req, res) => void res.json({ url: req.url
 exports.onOrder = onDocumentCreated("events/{id}", (e) => console.log(`onOrder saw ${e.params.id}: ${e.data.get("title")}`));
 exports.everyMinute = onSchedule("every 1 minutes", () => console.log("everyMinute ran"));
 exports.resizePhoto = onTaskDispatched({ retryConfig: { maxAttempts: 2 } }, (r) => console.log(`resizePhoto got ${r.data.photo}`));
-exports.welcome = onMessagePublished("user-signed-up", (e) => console.log(`welcome got ${e.data.message.json.uid} ${e.data.message.attributes.plan}`));
+exports.welcome = onMessagePublished({ topic: "user-signed-up", secrets: ["GREETING"] }, (e) =>
+  console.log(`welcome got ${e.data.message.json.uid} ${e.data.message.attributes.plan} ${process.env.GREETING}`));

@@ -117,6 +117,17 @@ func TestDeployOfAFirebaseCodebase(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = deploy(string(golden))
+	fails(err, "nothing is changed", "isn't set: flyerbase functions secrets set ", " -namespace shop -codebase shop")
+	values := map[string][]byte{}
+	for line := range strings.Lines(string(golden)) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "key: "); ok {
+			values[strings.Trim(name, `"`)] = []byte("x")
+		}
+	}
+	if err := c.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "shop-secrets"}, Data: values}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = deploy(string(golden))
 	fails(err, "nothing is changed", "webhook: it is in the namespace already and isn't of a codebase", "-take-over")
 	if n := len(there()); n != 1 {
 		t.Fatalf("%d functions are there, want the one made by hand", n)

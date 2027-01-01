@@ -11,6 +11,7 @@ indexes: firestore.indexes.json
 functions:
   codebase: shop
   files: [functions]              # Function resources: files, or directories of them
+  env: .env                       # variables for all of them, and .env.prod for prod
   prune: true                     # delete the codebase's functions that the files don't have
 sites:
   www: {dir: dist, config: firebase.json}
@@ -126,6 +127,10 @@ rules:
     resources: [pods/portforward]
     verbs: [create]
 ```
+
+To hear before the deploy of a [secret](functions.md#secrets) that isn't set, the job would also have to `get`
+the Secret `{codebase}-secrets`, and so could read its values. Without that right it goes ahead, and the function
+that lacks the secret doesn't get ready.
 
 Whoever has this decides who may read which document and what code runs in the environment. Give
 it to a protected branch only. Without `-namespace` the command looks the environment up and wakes

@@ -40,6 +40,9 @@ const functionsHelp = `usage: flyerbase functions <command>
                                 make the namespace's Functions of this codebase those of PATH:
                                 creates and changes them, all or none if the cluster refuses
                                 one, and waits until each is ready. PATH is as for triggers
+  secrets set|access|get|destroy|prune
+                                the passwords and keys of a codebase's functions
+                                (flyerbase functions secrets -h)
   logs -url URL [flags] NAME, or logs -project P -env E [flags] NAME
                                 print what the Function NAME wrote, also after its pods are
                                 gone, from the log store of deploy/observability/logs: with
@@ -54,7 +57,8 @@ thumbnails (docs/functions.md#dead-letters).
 Flags of status, reached, failed, resend and forget: -nats URL (or $FLYERBASE_NATS_URL) -project P -env E
 Flags of reached: -database D (default default) -shards N (how many the database has, default 1)
 Flags of triggers: -url NAME=URL (once for each function) -project P -env E
-Flags of deploy: -context NAME (of kubeconfig) -only A,B (just these) -dry-run (only say what would change)
+Flags of deploy: -env-file FILE (variables for every function; a later FILE wins)
+  -context NAME (of kubeconfig) -only A,B (just these) -dry-run (only say what would change)
   -prune (delete the codebase's Functions that PATH doesn't have) -wait D (default 5m, 0 for not at all)
   -take-over (change Functions that aren't of a codebase, or of another one)
 Flags of logs: -since D (default 1h) -n N (the newest N lines, default 100) -revision R
@@ -111,6 +115,8 @@ func functionsCmd(args []string, stdout io.Writer) error {
 		return functionsDeployCmd(args[1:], usage, stdout)
 	case "logs":
 		return functionsLogsCmd(args[1:], usage, stdout)
+	case "secrets":
+		return functionsSecretsCmd(args[1:], os.Stdin, stdout, os.Stderr)
 	case "conformance":
 	default:
 		usage()

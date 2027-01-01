@@ -1006,7 +1006,7 @@ stays. A webhook's sender needs the new host.
 | `memory`, `cpu` (a number) | `resources.limits` |
 | `timeoutSeconds` | `timeout` |
 | `minInstances`, `maxInstances`, `concurrency` | `scaling`, with `concurrency: 1` for a function of the 1st generation |
-| `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`), which you make |
+| `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`): [`flyerbase functions secrets set`](../../docs/functions.md#secrets) saves them there |
 | `serviceAccount` | `serviceAccountName`, the part before the `@` |
 | `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody, and `http.name` with the name for callers |
 | the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name), the schedule and its `timeZone` | `trigger` |
