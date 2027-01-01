@@ -300,7 +300,8 @@ kubectl get fn checkout -o jsonpath='{.status.publicURL}'
 - **CORS** is for the function to answer. `OPTIONS` requests reach it.
 - **Callable functions.** Firebase's SDK takes the address in place of a region:
   `getFunctions(app, "https://api.example.com/functions")`. It sends Firebase ID
-  tokens, so the edge [has to accept them](edge.md#tokens).
+  tokens, so the edge [has to accept them](edge.md#tokens), and so does
+  [the function](../migrate/firebase-bridge/README.md#call-it-from-your-app).
 
 - **Another name.** A `Function` has a lower-case name. `http.name: placeOrder` serves it at
   `/functions/placeOrder` too, `status.publicURL` says that address, and `X-Forwarded-Prefix`
