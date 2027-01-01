@@ -183,18 +183,21 @@ function linkHome() {
 // projectFrame puts the pages in a project that has other pages too, such as one of a
 // hosted service: its name in the header, its pages beside these, and of these only those
 // that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}],
-// people: {uid: name}, releases}: release/project.js has the last one.
+// people: {uid: name}, releases, data, dataWhy}: release/project.js and data/data.js have the last ones.
 function projectFrame(p) {
   if (document.querySelector(".frame")) return;
   document.title = `${document.title === "Shared problem" ? "Roadmap" : document.title} · ${p.name}`;
   const brand = document.querySelector("header .brand"), tabs = document.querySelector("header .tabs"), main = document.getElementById("main");
   brand.replaceWith(el("a", { class: "brand", href: p.home, title: "To all your apps" }, el("span", { class: "logo", "aria-hidden": "true" }), "Flyerbase ", el("span", { class: "muted", text: p.name })));
   for (const a of tabs.querySelectorAll("a")) if ((p.hide || []).some((name) => a.getAttribute("href") === `../${name}/`)) a.remove();
-  if (p.agents) tabs.append(el("a", { href: p.agents, text: "Add agents" }));
-  const side = el("nav", { class: "sidenav", "aria-label": p.name }, (p.tabs || []).map((t) => el("a", { href: t.href, "aria-current": t.on ? "page" : null, text: t.name })));
+  // A page beside these, such as the data, has none of them.
+  const alone = !tabs.children.length;
+  if (p.agents && !alone) tabs.append(el("a", { href: p.agents, text: "Add agents" }));
+  const side = el("nav", { class: "sidenav", "aria-label": p.name }, (p.tabs || []).map((t) => el("a", { href: t.href, "aria-current": (alone ? t.href === location.pathname : t.on) ? "page" : null, text: t.name })));
   const framed = el("div", { class: "framed" });
   main.replaceWith(el("div", { class: "frame" }, side, framed));
-  framed.append(tabs, main);
+  framed.append(...(alone ? [] : [tabs]), main);
+  if (alone) tabs.remove();
 }
 
 function projectWho() {

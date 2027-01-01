@@ -144,6 +144,8 @@ func TestRoutes(t *testing.T) {
 		{"shop--dev.apps.test", "/auth/metrics", "flyerbase-hosting.fb-shop-dev.svc.cluster.local.:8080 /auth/metrics "},
 		{"shop--dev.apps.test", "/auth/v1/users/a%2Fb", "flyerbase-auth.fb-shop-dev.svc.cluster.local.:8080 /v1/users/a%2Fb "},
 		{"shop.apps.test", "/v1/query", "flyerbase-data.fb-shop-prod.svc.cluster.local.:8080 /v1/query "},
+		{"shop.apps.test", "/v1/collections?parent=a/b", "flyerbase-data.fb-shop-prod.svc.cluster.local.:8080 /v1/collections?parent=a/b"},
+		{"shop.apps.test", "/v1/missing", "flyerbase-hosting.fb-shop-prod.svc.cluster.local.:8080 /v1/missing "},
 		{"shop--dev.apps.test", "/authors", "flyerbase-hosting.fb-shop-dev.svc.cluster.local.:8080 /authors "},
 		{"shop--dev.apps.test", "/v1/sites/www/releases", "flyerbase-hosting.fb-shop-dev.svc.cluster.local.:8081 "},
 		{"a-b--c.apps.test", "/v1/listen?q=1", "flyerbase-realtime.fb-a-b-c.svc.cluster.local.:8080 "},

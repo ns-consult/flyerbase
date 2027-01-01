@@ -162,6 +162,13 @@ type EnvironmentApp struct {
 	// their own and are served at /functions/{name} of the app's address.
 	// +optional
 	Functions *EnvironmentFunctions `json:"functions,omitempty"`
+
+	// Console lets the workload with the role admin read and change every document, for
+	// the Data page of a console that the app's owner opens. It is a rule beside the app's own
+	// (flyerbase-console.cedar in the ConfigMap with the rules), and a forbid of the app's
+	// counts for it too. Rules whose schema has no Workload with roles do without.
+	// +optional
+	Console bool `json:"console,omitempty"`
 }
 
 // EnvironmentFunctions is the code of an app's functions.

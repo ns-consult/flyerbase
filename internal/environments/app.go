@@ -265,7 +265,7 @@ func (a *Apps) render(env *v1alpha1.Environment) ([]*unstructured.Unstructured, 
 	}
 
 	rulesMap := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": map[string]any{"name": RulesConfigMap}, "data": stringMap(env.Spec.App.Rules)}}
+		"metadata": map[string]any{"name": RulesConfigMap}, "data": stringMap(withConsole(env.Spec.App))}}
 	out := []*unstructured.Unstructured{rulesMap}
 	if env.Spec.App.Functions != nil {
 		auth, _ := merged["auth"].(map[string]any)
@@ -355,6 +355,32 @@ func checkRules(files map[string]string) error {
 	}
 	_, err := rules.LoadFiles("spec.app.rules", sources)
 	return err
+}
+
+// ConsoleRule is the name of the rule that spec.app.console adds.
+const ConsoleRule = "flyerbase-console.cedar"
+
+const consoleRule = `// For the Data page of the console that the app's owner opens. Flyerbase put this here
+// (spec.app.console), and it is none of the app's own rules.
+@id("flyerbase-console")
+permit (principal is Workload, action, resource)
+when { principal.roles.contains("admin") };
+`
+
+// withConsole are the app's rules, with the console's where they ask for it and can have it.
+func withConsole(app *v1alpha1.EnvironmentApp) map[string]string {
+	if !app.Console {
+		return app.Rules
+	}
+	with := maps.Clone(app.Rules)
+	if with == nil {
+		with = map[string]string{}
+	}
+	with[ConsoleRule] = consoleRule
+	if checkRules(with) != nil {
+		return app.Rules
+	}
+	return with
 }
 
 // One controller parses everybody's rules, and the parser's memory grows with how

@@ -43,6 +43,9 @@ const (
 	// ServiceHeader has the token of the service that calls, a workload of the board's
 	// environment.
 	ServiceHeader = "X-Board-Token"
+	// AppHeader has, for the Data page, a token of the app's own environment that the
+	// service made for somebody who may see all of the app's data.
+	AppHeader = "X-App-Token"
 	// Problem is the one problem that each board has.
 	Problem = "app"
 	// Role is what lets a service set boards up and change their code.
@@ -133,6 +136,15 @@ func (t toFront) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 }
 
+// client makes calls to environments by their addresses at the front.
+func (s *Server) client() *http.Client {
+	next := s.HTTP
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return &http.Client{Transport: toFront{s.Front, next}, Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 func (s *Server) board(project string) *board {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,11 +159,7 @@ func (s *Server) board(project string) *board {
 		return b
 	}
 	label := front.Label(project, s.Env)
-	next := s.HTTP
-	if next == nil {
-		next = http.DefaultTransport
-	}
-	hc := &http.Client{Transport: toFront{s.Front, next}, Timeout: time.Minute}
+	hc := s.client()
 	at := "http://" + label + "." + s.Domain
 	b := &board{used: now}
 	b.auth = caller.Authenticator{Verifier: &authn.Verifier{Issuer: strings.ReplaceAll(s.Issuer, "{label}", label), Audience: "fb-" + project + "-" + s.Env,
@@ -367,6 +375,9 @@ func (s *Server) Handler() (http.Handler, error) {
 		_, _ = out.WriteTo(w)
 		return nil, nil
 	}))
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		mux.HandleFunc(m+" "+at+"/appdata/{env}/v1/{rest...}", s.serve(s.appData))
+	}
 	mux.HandleFunc("DELETE "+at, s.serve(func(w http.ResponseWriter, _ *http.Request, project string, _ *board) (any, error) {
 		if err := s.Repos.Remove(project); err != nil {
 			return nil, err

@@ -128,7 +128,7 @@ main.wide { max-width: 1240px; }
 .s-to-write { background: #fef0c7; }
 .s-writing { background: #0e9384; }
 .split2 { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
-@media (max-width: 980px) { .split2 { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .split2 { grid-template-columns: minmax(0, 1fr); } }
 .areas { display: flex; flex-direction: column; gap: 16px; }
 .epichead { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 4px 12px; align-items: center; margin-bottom: 10px; }
 .epichead p { grid-column: 1 / -1; margin: 0; font-size: 13px; }
