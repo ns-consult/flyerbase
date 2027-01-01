@@ -39,6 +39,8 @@ shop-prod runs all of this now
   traffic before the index can be used.
 - **After a failure** the later parts aren't started, and the report says so. What was live
   before stays. Run the same command again: what is done already counts as unchanged.
+- **A warning** names each rewrite of a site that leads to a function which neither the
+  environment nor the app has. The deploy goes on: the function may come another way.
 - **The status** is 0 only if all of the app is live. A second run with the same files changes
   nothing and says so.
 - `-timeout` is how long each part may take, 10 minutes by default. Give more for a new index on a large
@@ -66,6 +68,7 @@ types with them.
 }
 ```
 
+`warnings` is there too if there are any, a list of texts.
 `state` is `changed`, `unchanged`, `failed` or `not started`. With `-dry-run`, `changed` is what
 would change, and `live` stays false.
 
@@ -112,6 +115,9 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [flyerbase-data, flyerbase-rules]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [services]   # for the warning about rewrites
     verbs: [get]
   - apiGroups: [""]
     resources: [pods]

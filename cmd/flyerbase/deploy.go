@@ -79,6 +79,9 @@ const (
 	partNotStarted = "not started"
 )
 
+// partDeleted is the message of a changed function that goes.
+const partDeleted = "deleted"
+
 // deployedPart is a line of the report.
 type deployedPart struct {
 	Kind    string `json:"kind"` // indexes, rules, function or site
@@ -94,6 +97,8 @@ type deployReport struct {
 	Live   bool            `json:"live"`
 	DryRun bool            `json:"dryRun,omitempty"`
 	Parts  []*deployedPart `json:"parts"`
+	// Warnings are about what the deploy doesn't stop at.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // appFile is flyerbase.yaml.
@@ -135,6 +140,8 @@ type step struct {
 	parts []*deployedPart
 	check func(context.Context) error // changes nothing
 	do    func(context.Context) error // and waits until it is live
+	// calls has the functions that a site's rewrites lead to, once it is checked.
+	calls []hosting.Rewrite
 }
 
 func deployCmd(args []string, stdout, stderr io.Writer) error {
@@ -323,6 +330,7 @@ func (a *appDeploy) run(ctx context.Context, app *appFile, dir string) (*deployR
 		}
 		return report, errors.New("nothing is changed: a part of the app isn't right")
 	}
+	report.Warnings = a.deadEnds(ctx, steps)
 	if a.dryRun {
 		return report, nil
 	}
@@ -678,7 +686,7 @@ func (a *appDeploy) functions(codebase string, files []string, prune bool) *step
 		}
 		if prune {
 			for _, fn := range plan.extra {
-				d.note(fn.Name, partChanged, "deleted")
+				d.note(fn.Name, partChanged, partDeleted)
 			}
 		}
 		return nil
@@ -691,41 +699,45 @@ func (a *appDeploy) site(name, dir, configFile string) *step {
 	part := &deployedPart{Kind: "site", Name: name}
 	var m *hosting.Manifest
 	var local map[string]string
-	return &step{parts: []*deployedPart{part},
-		check: func(ctx context.Context) error {
-			var err error
-			if m, local, err = readSite(name, dir, configFile); err != nil {
-				return err
-			}
-			c, err := a.sites.Compare(ctx, name, a.channel, m)
-			if err != nil {
-				return err
-			}
-			part.State = partChanged
-			if c.Release != "" && len(c.New)+len(c.Changed)+len(c.Gone)+len(c.Rules) == 0 {
-				part.State = partUnchanged
-			}
-			return nil
-		},
-		do: func(ctx context.Context) error {
-			ctx, cancel := context.WithTimeout(ctx, a.timeout)
-			defer cancel()
-			id, _, err := a.sites.Upload(ctx, name, m, local)
-			if err != nil {
-				return err
-			}
-			p, err := a.sites.Release(ctx, name, a.channel, id, event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", a.project, a.env),
-				AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()})
-			if err != nil {
-				return err
-			}
-			part.State, part.Message = partChanged, "release "+id
-			if p == nil {
-				part.State = partUnchanged
-			}
-			a.say("site %s: %s, %s serves release %s", name, part.State, a.channel, id)
-			return nil
-		}}
+	s := &step{parts: []*deployedPart{part}}
+	s.check = func(ctx context.Context) error {
+		var err error
+		if m, local, err = readSite(name, dir, configFile); err != nil {
+			return err
+		}
+		if m.Config != nil {
+			s.calls = slices.DeleteFunc(slices.Clone(m.Config.Rewrites), func(r hosting.Rewrite) bool { return r.Function == "" })
+		}
+		c, err := a.sites.Compare(ctx, name, a.channel, m)
+		if err != nil {
+			return err
+		}
+		part.State = partChanged
+		if c.Release != "" && len(c.New)+len(c.Changed)+len(c.Gone)+len(c.Rules) == 0 {
+			part.State = partUnchanged
+		}
+		return nil
+	}
+	s.do = func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, a.timeout)
+		defer cancel()
+		id, _, err := a.sites.Upload(ctx, name, m, local)
+		if err != nil {
+			return err
+		}
+		p, err := a.sites.Release(ctx, name, a.channel, id, event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", a.project, a.env),
+			AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal, Operator: operatorName()})
+		if err != nil {
+			return err
+		}
+		part.State, part.Message = partChanged, "release "+id
+		if p == nil {
+			part.State = partUnchanged
+		}
+		a.say("site %s: %s, %s serves release %s", name, part.State, a.channel, id)
+		return nil
+	}
+	return s
 }
 
 // readSite gives the site's files as its config wants them.
@@ -755,6 +767,34 @@ func readSite(site, dir, configFile string) (*hosting.Manifest, map[string]strin
 	return m, local, nil
 }
 
+// deadEnds says which rewrites lead to a function that the environment won't have.
+func (a *appDeploy) deadEnds(ctx context.Context, steps []*step) (warnings []string) {
+	there := map[string]bool{}
+	for _, s := range steps {
+		for _, p := range s.parts {
+			if p.Kind == "function" {
+				there[p.Name] = p.Message != partDeleted
+			}
+		}
+	}
+	for _, s := range steps {
+		for _, r := range s.calls {
+			known, ok := there[r.Function]
+			if !ok {
+				key := client.ObjectKey{Namespace: a.namespace, Name: r.Function}
+				// Whoever may not look gets no warning. A rewrite reaches a Service too.
+				known = !apierrors.IsNotFound(a.client.Get(ctx, key, &v1alpha1.Function{})) || a.client.Get(ctx, key, &corev1.Service{}) == nil
+				there[r.Function] = known
+			}
+			if !known {
+				warnings = append(warnings, fmt.Sprintf("site %s: %s leads to the function %s, which %s doesn't have",
+					s.parts[0].Name, cmp.Or(r.Source, r.Regex), r.Function, a.namespace))
+			}
+		}
+	}
+	return warnings
+}
+
 func (r *deployReport) print(w io.Writer, asJSON bool) error {
 	if asJSON {
 		enc := json.NewEncoder(w)
@@ -778,6 +818,12 @@ func (r *deployReport) print(w io.Writer, asJSON bool) error {
 		return err
 	}
 	var err error
+	for i, text := range r.Warnings {
+		if i == 0 {
+			_, _ = fmt.Fprintln(w)
+		}
+		_, _ = fmt.Fprintln(w, "warning:", onOneLine(text))
+	}
 	switch {
 	case r.DryRun && changed == 0:
 		_, err = fmt.Fprintf(w, "\n%s-%s has all of this already\n", r.Project, r.Environment)

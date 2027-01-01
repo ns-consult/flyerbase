@@ -50,8 +50,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `flyerbase bench transactions` measures what transactions on one document cost
   ([docs/scaling.md](docs/scaling.md#transactions-on-one-document)).
 - `flyerbase deploy` takes an app's rules, indexes, functions and sites to an environment with
-  one command, from CI too, waits until each is live, and reports what changed
-  ([docs/deploy.md](docs/deploy.md)).
+  one command, from CI too, waits until each is live, and reports what changed. It warns of
+  a site's rewrite to a function that isn't there ([docs/deploy.md](docs/deploy.md)).
 - What functions, their builds and Flyerbase's services write can be kept after their pods are
   gone: apply `deploy/observability/logs`, read it with `flyerbase functions logs`, also with
   a sign-in and no access to the cluster, and alert on it ([docs/observability.md](docs/observability.md#function-logs)).
