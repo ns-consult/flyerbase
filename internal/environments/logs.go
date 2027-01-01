@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,21 @@ const (
 	logLines = 300
 	logBytes = 1 << 20
 	logLine  = 4 << 10
+	// labelsKey is where firebase-functions says what kind of line it is.
+	labelsKey = "logging.googleapis.com/labels"
 )
+
+var (
+	// runnerFrame is a line of a stack trace in what runs the functions, and appDir where
+	// that puts their files.
+	runnerFrame = regexp.MustCompile(`(?m)^\s+at .*(?:/src/migrate/firebase-bridge/|node:internal/).*(?:\n|$)`)
+	appDir      = regexp.MustCompile(`/tmp/app-[A-Za-z0-9]{6}/`)
+)
+
+// own leaves of a stack trace what is the app's, with the names that its files have.
+func own(text string) string {
+	return appDir.ReplaceAllString(strings.TrimRight(runnerFrame.ReplaceAllString(text, ""), "\n"), "functions/")
+}
 
 // LogLine is a line that an app's functions wrote.
 type LogLine struct {
@@ -124,7 +139,12 @@ func (e *Exporter) functionLogs(ctx context.Context, namespace string) (bool, []
 			if err := read(true); err != nil {
 				return false, nil, err
 			}
-			lines = append(lines, ended(s.LastTerminationState.Terminated))
+			end := ended(s.LastTerminationState.Terminated)
+			// Kubernetes rounds it down to a second, and the last words come before.
+			if n := len(lines); n > 0 && lines[n-1].Time.After(end.Time) {
+				end.Time = lines[n-1].Time
+			}
+			lines = append(lines, end)
 		}
 		if err := read(false); err != nil {
 			return false, nil, err
@@ -183,21 +203,25 @@ func readLog(r io.Reader, hide func(string) string) ([]LogLine, error) {
 		stamp, text, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
 		if at, bad := time.Parse(time.RFC3339Nano, stamp); ok && bad == nil {
 			l := LogLine{Time: at, Text: text}
-			var entry struct {
-				Severity string `json:"severity"`
-				Message  string `json:"message"`
-				Labels   struct {
-					Type string `json:"firebase-log-type"`
-				} `json:"logging.googleapis.com/labels"`
+			var entry map[string]any
+			if strings.HasPrefix(text, "{") && json.Unmarshal([]byte(text), &entry) == nil && entry["severity"] != nil {
+				l.Severity, _ = entry["severity"].(string)
+				message, _ := entry["message"].(string)
+				l.Text = own(message)
+			} else {
+				l.Text = own(text)
 			}
-			if strings.HasPrefix(text, "{") && json.Unmarshal([]byte(text), &entry) == nil && entry.Severity != "" {
-				l.Severity = entry.Severity
-				if entry.Message != "" {
-					l.Text = entry.Message
+			labels, _ := entry[labelsKey].(map[string]any)
+			if l.Severity != "" {
+				for _, name := range []string{"severity", "message", labelsKey} {
+					delete(entry, name)
+				}
+				if rest, err := json.Marshal(entry); err == nil && len(entry) > 0 {
+					l.Text = strings.TrimSpace(l.Text + " " + string(rest))
 				}
 			}
 			// firebase-functions says at each call that it looked at the token.
-			if entry.Labels.Type != "callable-request-verification" || entry.Severity != "DEBUG" {
+			if l.Text != "" && (labels["firebase-log-type"] != "callable-request-verification" || l.Severity != "DEBUG") {
 				l.Text = hide(l.Text)
 				if len(l.Text) > logLine {
 					l.Text = strings.ToValidUTF8(l.Text[:logLine], "") + "…"

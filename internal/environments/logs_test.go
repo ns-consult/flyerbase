@@ -12,7 +12,9 @@ import (
 func TestReadLog(t *testing.T) {
 	const at = "2027-01-01T05:00:00.5Z "
 	in := at + "plain with sk_live_hunter2 in it\n" +
-		at + `{"severity":"ERROR","message":"it broke","user":"ann"}` + "\n" +
+		at + `{"severity":"ERROR","message":"Error: it broke\n    at pay (/tmp/app-qE09Qk/lib/a.js:2:1)\n    at next (/src/migrate/firebase-bridge/node_modules/router/index.js:3:5)","item":5}` + "\n" +
+		at + "    at /src/migrate/firebase-bridge/node_modules/router/index.js:311:9\n" +
+		at + "    at /tmp/app-qE09Qk/index.js:2:171\n" +
 		at + `{"severity":"DEBUG","message":"Callable request verification passed","logging.googleapis.com/labels":{"firebase-log-type":"callable-request-verification"}}` + "\n" +
 		at + `{"just":"json"}` + "\n" +
 		at + `{"severity":"INFO","message":"two\nlines \"quoted\""}` + "\n" +
@@ -24,7 +26,7 @@ func TestReadLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []LogLine{{Text: "plain with [STRIPE] in it"}, {Severity: "ERROR", Text: "it broke"}, {Text: `{"just":"json"}`}, {Severity: "INFO", Text: "two\nlines \"quoted\""},
+	want := []LogLine{{Text: "plain with [STRIPE] in it"}, {Severity: "ERROR", Text: "Error: it broke\n    at pay (functions/lib/a.js:2:1) {\"item\":5}"}, {Text: "    at functions/index.js:2:171"}, {Text: `{"just":"json"}`}, {Severity: "INFO", Text: "two\nlines \"quoted\""},
 		{Text: "as JSON: [QUOTED]"}, {Text: strings.Repeat("é", logLine/2) + "…"}}
 	if len(got) != len(want) {
 		t.Fatalf("%d lines: %+v", len(got), got)
