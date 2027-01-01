@@ -708,7 +708,8 @@ second the name that it exports the function under. The program listens on
 | `onMessagePublished` | `topic.v1.published` |
 | `onCall` | calls of the Firebase client SDK |
 
-These are the ones of `firebase-functions/v2`. With any other export the program
+These are the ones of `firebase-functions/v2`. Their like of the
+[1st generation](#functions-of-the-1st-generation) run too. With any other export the program
 stops at the start and says why, as it does when it can't load the module. So it does
 with `onObjectArchived` and `onObjectMetadataUpdated`: Flyerbase has no such events.
 
@@ -764,6 +765,31 @@ What the function gets, and what it doesn't:
   `messageId` isn't a number.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Functions of the 1st generation
+
+A function made with `firebase-functions/v1`, or with `firebase-functions` before version 6, runs
+as it is too, with the data and the `context` that it knows:
+
+| Made with | Runs as |
+|---|---|
+| `firestore.document().onCreate`, `onUpdate`, `onDelete`, `onWrite` | `onDocumentCreated` and so on |
+| `storage.object().onFinalize`, `onDelete` | `onObjectFinalized`, `onObjectDeleted` |
+| `pubsub.topic().onPublish` | `onMessagePublished` |
+| `pubsub.schedule().onRun` | `onSchedule` |
+| `tasks.taskQueue().onDispatch` | `onTaskDispatched` |
+| `https.onCall`, `https.onRequest` | `onCall`, `onRequest` |
+
+Tested with versions 3.24, 4.9, 6.6 and 7.4 of `firebase-functions`.
+
+- An instance of the 1st generation has one event or request at a time, and its code may count on
+  that. So give such a `Function` `scaling.concurrency: 1`, as
+  [the codebase program](#deploy-a-whole-codebase) does.
+- `functions.config()` reads the variable `CLOUD_RUNTIME_CONFIG`, which Firebase sets. Set it to
+  the output of `firebase functions:config:get` on one line, from a Secret if there is one in it.
+  Version 7 no longer has `functions.config()`.
+- `auth.user().onCreate` and `onDelete` don't run, nor do functions for the Realtime Database,
+  Analytics, Remote Config and Test Lab.
 
 ### Run it when a task is dispatched
 
@@ -966,7 +992,7 @@ stays. A webhook's sender needs the new host.
 |---|---|
 | `memory`, `cpu` (a number) | `resources.limits` |
 | `timeoutSeconds` | `timeout` |
-| `minInstances`, `maxInstances`, `concurrency` | `scaling` |
+| `minInstances`, `maxInstances`, `concurrency` | `scaling`, with `concurrency: 1` for a function of the 1st generation |
 | `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`), which you make |
 | `serviceAccount` | `serviceAccountName`, the part before the `@` |
 | `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody, and `http.name` with the name for callers |
@@ -988,8 +1014,8 @@ values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` funct
 there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
 
-If an export can't run on Flyerbase, such as a function of the first generation or
-one that blocks a sign-in (`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
+If an export can't run on Flyerbase, such as one that hears of new
+users (`auth.user().onCreate`) or blocks a sign-in (`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.

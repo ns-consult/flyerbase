@@ -264,6 +264,33 @@ describe("onCall callable functions", () => {
     }
   });
 
+  test("calls one of the 1st generation, whose caller is nobody but the token's", async () => {
+    const key = makeEs256Key("first-k1");
+    const jwks = await startJwksServer([key.publicJwk]);
+    const app = makeAppDir(`
+      import { https } from "firebase-functions/v1";
+      export const placeOrder = https.onCall((data, context) => ({ item: data.item, uid: context.auth?.uid ?? null }));
+    `);
+    let runner: Runner | undefined;
+    try {
+      runner = await startRunner(app.entry, "placeOrder", { FLYERBASE_ISSUER: jwks.url, FLYERBASE_AUDIENCE: "fb-demo-dev" });
+      const call = async (headers: Record<string, string>) => {
+        const r = await fetch(runner!.url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ data: { item: "tea" } }) });
+        return [r.status, ((await r.json()) as { result?: unknown }).result];
+      };
+      const claims = { iss: jwks.url, aud: "fb-demo-dev", sub: "alice", exp: Math.floor(Date.now() / 1000) + 300 };
+      assert.deepEqual(await call({ authorization: `Bearer ${signEs256Jwt(key, claims)}` }), [200, { item: "tea", uid: "alice" }]);
+      assert.deepEqual(await call({ authorization: `Bearer ${unsignedJwt(claims)}` }), [401, undefined]);
+      // The Firebase emulator's ways to say who calls, which only the 1st generation reads.
+      assert.deepEqual(await call({ "x-callable-context-auth": encodeURIComponent(JSON.stringify({ uid: "mallory", token: {} })) }), [200, { item: "tea", uid: null }]);
+      assert.deepEqual(await call({ "x-original-auth": `Bearer ${unsignedJwt(claims)}` }), [200, { item: "tea", uid: null }]);
+    } finally {
+      await runner?.stop();
+      await jwks.close();
+      app.cleanup();
+    }
+  });
+
   test("verifies token signature, exp, iss, aud, JWKS URL, and hides tokens from logs and responses", async () => {
     const goodKey = makeEs256Key(`good-${randHex(3)}`);
     const otherKey = makeEs256Key(`other-${randHex(3)}`);

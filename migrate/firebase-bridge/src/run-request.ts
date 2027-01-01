@@ -3,6 +3,7 @@
 
 import { createServer, type RequestListener, type Server } from "node:http";
 import { createRequire } from "node:module";
+import { endpointOf } from "./endpoint.js";
 
 type Next = (err?: unknown) => void;
 interface Request {
@@ -34,10 +35,9 @@ export type RequestFunction = (req: unknown, res: unknown) => unknown;
 /** What Cloud Functions allows. */
 const limit = "32mb";
 
-/** The export, if it is an onRequest function of firebase-functions/v2/https. */
+/** The export, if it is an onRequest function. */
 export function requestFunction(exported: unknown): RequestFunction | undefined {
-  const endpoint = typeof exported === "function" ? (exported as { __endpoint?: { platform?: string; httpsTrigger?: unknown } }).__endpoint : undefined;
-  return endpoint?.platform === "gcfv2" && endpoint.httpsTrigger ? (exported as RequestFunction) : undefined;
+  return endpointOf(exported)?.httpsTrigger ? (exported as RequestFunction) : undefined;
 }
 
 /** The server that runs an onRequest function. */
