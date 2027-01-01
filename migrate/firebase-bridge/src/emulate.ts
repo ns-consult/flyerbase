@@ -23,6 +23,8 @@ export function commandOf(fn: FunctionResource, o: { kit: string; folder: string
     FLYERBASE_AUDIENCE: `"fb-$FLYERBASE_PROJECT-$FLYERBASE_ENV"`,
     FUNCTIONS_EMULATOR: "true", // as Firebase's sets it, for code that asks
     FLYERBASE_FIRESTORE_URL: quoted(`http://${o.firestore}`),
+    // Google's libraries look for a cloud machine's metadata server first, which takes seconds where there is none.
+    METADATA_SERVER_DETECTION: '"${METADATA_SERVER_DETECTION:-none}"',
   };
   const own = join(o.ports, fn.metadata.name);
   return `cd ${quoted(o.folder)} || exit 1

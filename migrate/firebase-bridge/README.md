@@ -70,9 +70,9 @@ Name both in the codebase's `package.json`, next to `firebase-admin` and
 }
 ```
 
-CI installs both into an empty codebase, compiles
-[examples/index.ts](examples/index.ts) there and loads its triggers
-(`npm run pack:check`).
+Both work in ES modules, and in CommonJS, which `firebase init functions` makes, from Node.js 22.12 on.
+CI installs both into an empty codebase, compiles [examples/index.ts](examples/index.ts) there, also with
+settings like those of `firebase init`, and loads its triggers (`npm run pack:check`).
 
 ## Cloud Functions
 
@@ -1090,12 +1090,20 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
 
 ### Try a whole codebase on your computer
 
-Like `firebase emulators:start`, with Flyerbase behind it. It needs the kit built, your codebase
-with its `node_modules`, and the [`flyerbase` and `flyerbase-emulator`](../../docs/local-stack.md) programs:
+Like `firebase emulators:start`, with Flyerbase behind it. It needs your codebase compiled and with its
+`node_modules`, the kit built (`npm ci && npm run build`, first in `sdk/web` and then in this folder), and the
+[`flyerbase` and `flyerbase-emulator`](../../docs/local-stack.md) programs in your `PATH`. In this folder:
 
 ```sh
-flyerbase rules import -out rules firestore.rules
-node dist/src/emulate-main.js ../my-app/functions --bucket my-app.appspot.com=uploads -- -firestore-ruleset rules
+flyerbase rules import -out ~/acme/rules ~/acme/firestore.rules
+node dist/src/emulate-main.js ~/acme/functions -- -firestore-ruleset ~/acme/rules
+```
+
+If functions start with files, name the default bucket and what it is called on Flyerbase:
+
+```sh
+FIREBASE_CONFIG='{"storageBucket":"acme.appspot.com"}' node dist/src/emulate-main.js ~/acme/functions \
+  --bucket acme.appspot.com=uploads -- -rules rules -types orders=Order
 ```
 
 It starts a program for each function, and says `ready` once all of them answer. What a function prints has
@@ -1109,7 +1117,7 @@ its name before it. Ctrl-C ends everything.
 | Sign-in | `http://127.0.0.1:8099` (`--auth`) | [the Auth API](../../docs/local-stack.md#sign-in), not Firebase's |
 
 - What is after `--` goes to `flyerbase-emulator`. It needs a ruleset: an imported one, or your own with
-  `-rules` and `-types`. Files, queues and topics need rules of your own.
+  `-rules` and `-types`. Files, queues and topics need your own: with an imported one they are refused.
 - Documents, files, messages, tasks, schedules and users start their functions, with the filters and tries that
   they get on a cluster. `getFirestore()` and `event.data.ref` reach these documents.
   For files, users, tasks and topics, change the imports as on a cluster, such as

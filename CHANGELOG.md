@@ -164,6 +164,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A function that the bridge kit runs reads and writes Flyerbase's documents with its unchanged Admin SDK once
   `FLYERBASE_FIRESTORE_URL` is set, also through `event.data.ref`
   ([Read and write documents](migrate/firebase-bridge/README.md#read-and-write-documents)).
+- The bridge kit and `@flyerbase/web` can be loaded with `require` from Node.js 22.12 on, and compile in the codebase
+  that `firebase init functions` makes
+  ([Install the kit](migrate/firebase-bridge/README.md#install-the-kit)).
 - One command runs a whole Firebase functions codebase on your computer beside `flyerbase-emulator`, where
   `connectFunctionsEmulator` finds it, and takes changed code by itself
   ([Try a whole codebase on your computer](migrate/firebase-bridge/README.md#try-a-whole-codebase-on-your-computer)).

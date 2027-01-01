@@ -11,7 +11,7 @@ export class AuthError extends Error {
     /** e.g. auth/user-not-found */
     readonly code: string,
     message: string,
-    options?: ErrorOptions,
+    options?: { cause?: unknown },
   ) {
     super(message, options);
     this.name = "AuthError";

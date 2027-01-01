@@ -5,7 +5,8 @@
 //
 // In the repository the kit finds the SDK by a path. The packed kit asks for the
 // SDK's version instead, which the file beside it has. With --check it also
-// installs both into an empty codebase, loads its triggers, and compiles it.
+// installs both into an empty codebase, loads its triggers, and compiles it,
+// also as a CommonJS one with settings like those of `firebase init functions`.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,9 +75,9 @@ function tryOut(sdk, kit) {
   const copies = run("find", ["node_modules", "-type", "d", "-path", "*@flyerbase/web"], app).trim().split("\n");
   if (copies.length !== 1) fail(`the web SDK is installed ${copies.length} times: ${copies.join(", ")}`);
   run("node", [join(kitDir, "node_modules", "typescript", "bin", "tsc"), "-p", "."], app);
+  process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: "demo", storageBucket: "demo.appspot.com" });
+  process.env.FLYERBASE_AUTH_URL = "https://auth.example.com";
   writeFileSync(join(app, "list.mjs"), `
-    process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: "demo", storageBucket: "demo.appspot.com" });
-    process.env.FLYERBASE_AUTH_URL = "https://auth.example.com";
     const names = [];
     const walk = (o, at) => { for (const [k, v] of Object.entries(o)) v.__endpoint ? names.push([...at, k].join("-")) : walk(v, [...at, k]); };
     walk(await import("./index.js"), []);
@@ -84,4 +85,30 @@ function tryOut(sdk, kit) {
   const names = run("node", ["list.mjs"], app).trim();
   if (!names.includes("mirror-posts_comments")) fail(`the codebase's functions are ${names}`);
   console.log(`installed; its functions: ${names}`);
+  fromTemplates(app);
+}
+
+/** The codebase as CommonJS, with what `firebase init functions` writes into tsconfig.json, but without its skipLibCheck, and with the older kind of modules. */
+function fromTemplates(app) {
+  const manifest = json(join(app, "package.json"));
+  delete manifest.type;
+  writeFileSync(join(app, "package.json"), JSON.stringify(manifest));
+  const entries = Object.keys(json(join(kitDir, "package.json")).exports).map((e) => `@flyerbase/firebase-bridge${e.slice(1)}`);
+  writeFileSync(join(app, "entries.ts"), [...entries, "@flyerbase/web"].map((e, i) => `import * as e${i} from "${e}";\nconsole.log("${e}", Object.keys(e${i}).length);\n`).join(""));
+  const shared = { noImplicitReturns: true, noUnusedLocals: true, outDir: "lib", sourceMap: true, strict: true, target: "es2017" };
+  for (const [name, settings] of Object.entries({
+    "module NodeNext": { module: "NodeNext", esModuleInterop: true, moduleResolution: "nodenext" },
+    "module commonjs": { module: "commonjs", esModuleInterop: true } // firebase-functions 7 needs the second,
+  })) {
+    rmSync(join(app, "lib"), { recursive: true, force: true });
+    writeFileSync(join(app, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...settings, ...shared }, files: ["index.ts", "entries.ts"] }));
+    try {
+      execFileSync("node", [join(kitDir, "node_modules", "typescript", "bin", "tsc"), "-p", "."], { cwd: app, stdio: ["ignore", "inherit", "inherit"] });
+      run("node", ["lib/entries.js"], app);
+      run("node", ["-e", `require("./lib/index.js").mirror.posts.__endpoint.platform`], app);
+    } catch {
+      fail(`a codebase with ${name} doesn't work`);
+    }
+    console.log(`a CommonJS codebase with ${name} compiles and loads`);
+  }
 }

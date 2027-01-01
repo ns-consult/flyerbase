@@ -10,7 +10,7 @@ export class PubSubError extends Error {
     /** A code of gRPC, as Pub/Sub has them, such as 7 for PERMISSION_DENIED. */
     readonly code: number,
     message: string,
-    options?: ErrorOptions,
+    options?: { cause?: unknown },
   ) {
     super(message, options);
     this.name = "PubSubError";
