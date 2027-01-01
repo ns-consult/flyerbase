@@ -238,3 +238,91 @@ func TestUntestedReleases(t *testing.T) {
 	stand(c("f"), c("e"), c("a"), c("b"))
 	changes(socks)
 }
+
+// Another agent reviews each change, also one of the same person's on a model that nobody
+// named, and never its own.
+func TestUntestedReviews(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.desk.Data.Auth = as(w.url, caller.Claims{Sub: "boards", Kind: "workload", Roles: []string{"desk", "checker", "boards"}}).Auth
+	if err := w.desk.SetUp(ctx, Setup{Problem: "app", Title: "Shop", Owner: "olivia", People: []string{"olivia"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.desk.Collect(ctx, "app", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	agent := func(name string) (Client, Assistant) {
+		id := "client:" + name + ":olivia"
+		return as(w.url, caller.Claims{Sub: id, Kind: "agent", AgentRev: "undeclared", ActOnBehalf: "olivia", Scope: "desk problems:plan", Hops: 1}), Assistant{Person: "olivia", Agent: id, Model: "undeclared"}
+	}
+	heronAs, heron := agent("claude-1")
+	wrenAs, wren := agent("claude-2")
+	owner, olivia := as(w.url, caller.Claims{Sub: "olivia", Kind: "user"}), Caller{Person: "olivia"}
+	a, err := w.desk.Add(ctx, heronAs, heron.caller(), "app", "", problems.Item{Title: "Sell shoes", Wants: "A page with shoes."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.desk.Next(ctx, heron.caller(), "app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.desk.ReadNext(ctx, wrenAs, wren, "app"); !errors.Is(err, ErrNoChange) {
+		t.Fatalf("nothing is done yet: %v", err)
+	}
+	if err := w.desk.Land(ctx, heronAs, heron.caller(), Landing{Task: a.Task, Base: strings.Repeat("a", 40), Commit: strings.Repeat("b", 40), Diff: "--- a\n+++ b\n+shoes\n", Note: "Shoes are there.",
+		Checks: []string{"code", "keys"}, Places: []problems.Place{{Kind: "rules", Path: "rules/app.cedar", Line: 3, Why: "A rule is new"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.desk.ReadNext(ctx, heronAs, heron, "app"); !errors.Is(err, ErrNoChange) {
+		t.Fatalf("its own: %v", err)
+	}
+	r, err := w.desk.ReadNext(ctx, wrenAs, wren, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A page with shoes.", "Shoes are there.", "+shoes", "rules/app.cedar:3: A rule is new", r.Handin} {
+		if !strings.Contains(r.Render(), want) {
+			t.Errorf("no %q in\n%s", want, r.Render())
+		}
+	}
+	if strings.Contains(r.Render(), "ocked test") {
+		t.Errorf("it has no tests:\n%s", r.Render())
+	}
+	checkSchema(t, "verdicts", w.get("verdicts/"+r.Handin))
+	if _, err := w.desk.Read(ctx, heron, "app", r.Handin, Found{Says: "I did well."}); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("its own: %v", err)
+	}
+	if _, err := w.desk.Read(ctx, wren, "app", r.Handin, Found{Says: "No.", Objects: true, Spec: "x"}); err == nil {
+		t.Fatal("a test where there are none")
+	}
+	if _, err := w.desk.Read(ctx, wren, "app", r.Handin, Found{Says: "An empty list says nothing.", Objects: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range w.docs("readings", "app") {
+		checkSchema(t, "readings", doc.Data)
+	}
+	ch, err := w.desk.Changes(ctx, owner, olivia, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.GetsRead || len(ch.Changes) != 1 {
+		t.Fatalf("%s", mustJSON(t, ch))
+	}
+	if c := ch.Changes[0]; len(c.Checks) != 2 || len(c.ReadFirst) != 1 || len(c.Readings) != 1 || !c.Readings[0].Objects || c.By.Agent != heron.Agent {
+		t.Fatalf("%s", mustJSON(t, c))
+	}
+	// Sent back and done again, it is a new change to review.
+	if _, err := w.desk.Reject(ctx, owner, "olivia", "app", r.Handin, "Say that there is nothing yet."); err != nil {
+		t.Fatal(err)
+	}
+	w.advance(time.Minute) // an attempt is named by when it began
+	if _, err := w.desk.Next(ctx, heron.caller(), "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.desk.Land(ctx, heronAs, heron.caller(), Landing{Task: a.Task, Note: "It says so now."}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := w.desk.ReadNext(ctx, wrenAs, wren, "app")
+	if err != nil || again.Handin == r.Handin || !strings.Contains(again.Render(), "Say that there is nothing yet.") || !strings.Contains(again.Render(), "changed no file") {
+		t.Fatalf("%v: %s", err, again.Render())
+	}
+}

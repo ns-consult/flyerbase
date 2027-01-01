@@ -850,7 +850,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				return nil, rec, nil
 			})
 		addTool(s, srv, &mcp.Tool{Name: ToolReadNext, Annotations: ro,
-			Description: "Take a change that passed its tests, to read it before a person decides whether it goes out: what was asked for, its tests, the wrong fixes that are known to pass them, and how to go about it. You get only one whose maker ran another model family than yours, and that you didn't make; one that your person or another of their agents made, only if your person owns the problem."},
+			Description: "Take a change that passed its tests, to read it before a person decides whether it goes out: what was asked for, its tests, the wrong fixes that are known to pass them, and how to go about it. You get only one whose maker ran another model family than yours, and that you didn't make; one that your person or another of their agents made, only if your person owns the problem. On a problem without locked tests it is any change that you didn't make yourself."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ReadNextIn) (*mcp.CallToolResult, ReadOut, error) {
 				a, err := s.assistant(ctx, req)
 				if err != nil {
@@ -1387,7 +1387,9 @@ func (s *Server) giveChange(ctx context.Context, req *mcp.CallToolRequest, a Ass
 		return ReadOut{}, err
 	}
 	out := ReadOut{Change: r, Brief: r.Render(), Then: ReadThen}
-	if files {
+	if r.brief.Untested {
+		out.Then = ReviewUntested
+	} else if files {
 		out.Files, out.Fakes = r.brief.SpecFiles(), r.fakes
 	}
 	return out, nil

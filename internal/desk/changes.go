@@ -259,6 +259,9 @@ type Change struct {
 	// places in it where a review starts.
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
 	ReadFirst []Place            `json:"readFirst,omitempty"`
+	// Checks are what whoever keeps the code looked at before it took a change without
+	// locked tests, by name. The change passed all of them.
+	Checks []string `json:"checks,omitempty"`
 	// Readings are what agents found that read it, objections first, each
 	// with a model of another family than its maker's. Where people lock the
 	// tests, nobody is asked to read it.
@@ -329,7 +332,7 @@ func (d *Desk) changes(ctx context.Context, as Client, c Caller, problemID strin
 	if err != nil {
 		return Changes{}, err
 	}
-	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch, GetsRead: p.getsRead(),
+	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch, GetsRead: p.reviewed(),
 		Changes: []Change{}, Last: lastRelease(tasks), At: now}
 	if b.branch != nil {
 		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
@@ -404,6 +407,11 @@ func (b *board) change(ts TaskStatus) Change {
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head, c.Touches = body.Base, body.Head, body.Touches()
+		if b.specs[ts.Spec].Path == "" {
+			for _, g := range body.Gates {
+				c.Checks = append(c.Checks, g.Name)
+			}
+		}
 	}
 	if l, err := problems.Parse(SpecFile, []byte(str(b.specs[ts.Spec].Data, "body"))); err == nil {
 		c.Says, c.Objective, c.Tests = l.Spec.Says, l.Spec.Brief.Objective, l.Spec.Tests.MustPass

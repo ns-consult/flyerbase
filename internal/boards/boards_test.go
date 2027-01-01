@@ -156,3 +156,62 @@ func TestPages(t *testing.T) {
 		}
 	}
 }
+
+// A merge says what is wrong with it, and leaves it to the service what to do about that.
+func TestFaults(t *testing.T) {
+	at, ps := world(t)
+	good := ps["shop"].token(t, "workload", Role)
+	merge := func(base, code string) MergeOut {
+		t.Helper()
+		var m MergeOut
+		if got := ask(t, "POST", at+"/boards/shop/merge", good, "", repos.Change{Base: base, Files: map[string][]byte{
+			"app/index.html": []byte(`<script type="module" src="a.js"></script>`), "app/a.js": []byte(code)}}, &m); got != 200 {
+			t.Fatalf("merge: %d", got)
+		}
+		return m
+	}
+	first := merge("", "let a = 1;")
+	if len(first.Faults) != 0 {
+		t.Fatalf("%v", first.Faults)
+	}
+	if got := ask(t, "POST", at+"/boards/shop/land", good, "", LandIn{Commit: first.Commit}, nil); got != 200 {
+		t.Fatalf("land: %d", got)
+	}
+	bad := merge(first.Commit, "let a = ;")
+	if len(bad.Faults) != 1 || bad.Faults[0].Path != "app/a.js" || bad.Commit == "" {
+		t.Fatalf("%+v", bad)
+	}
+	if got := ask(t, "POST", at+"/boards/shop/land", good, "", LandIn{On: bad.On, Commit: bad.Commit}, nil); got != 200 {
+		t.Fatalf("land: %d", got)
+	}
+	if again := merge(bad.Commit, "let a = ; "); len(again.Faults) != 0 {
+		t.Fatalf("it was there before: %v", again.Faults)
+	}
+}
+
+// An item's places are what is left to look at after all of its changes.
+func TestPlacesOfAnItem(t *testing.T) {
+	ctx, s := t.Context(), &Server{Repos: &repos.Store{Dir: t.TempDir()}}
+	put := func(base, rules string) string {
+		t.Helper()
+		m, err := s.Repos.Merge(ctx, "shop", repos.Change{Base: base, Files: map[string][]byte{"rules/a.cedar": []byte(rules)}, Task: "one"})
+		if err == nil {
+			_, err = s.Repos.Land(ctx, "shop", m.On, m.Commit)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Commit
+	}
+	const own, all, no = `@id("own") permit (principal is User, action, resource);`, `@id("all") permit (principal, action, resource);`, `@id("no") forbid (principal, action, resource);`
+	a := put("", own)
+	b := put(a, own+all)
+	c := put(b, own+no)
+	passed, first := s.checked(ctx, "shop", []repos.Step{{On: a, Commit: b}, {On: b, Commit: c}})
+	if len(passed) != 3 || len(first) != 1 || !strings.Contains(first[0].Why, "(no)") {
+		t.Fatalf("%v %+v", passed, first)
+	}
+	if passed, first := s.checked(ctx, "shop", nil); passed != nil || first != nil {
+		t.Fatalf("no change: %v %v", passed, first)
+	}
+}
