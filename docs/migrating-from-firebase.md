@@ -630,8 +630,8 @@ Dependencies decide the order across products:
 | Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
 | Hosting | Hosting server | Name the domain in the [environment's values](edge.md#your-own-domains), then point its DNS at the edge | Runs today, on a cluster with the edge installed |
-| Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
-| App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
+| Cloud Messaging | [Messaging API](messaging.md) | Leave it, or move the token registry and the fan-out ([below](#push-messages)). Delivery passes through FCM and APNs either way | Runs today |
+| App Check | The services [check Firebase's tokens](auth-api.md#app-check) | Keep it, and turn on `-firebase-app-check` | Runs today. An attestation service of Flyerbase's own is on the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
 
@@ -695,20 +695,35 @@ To go back later, start a rollout with `stable` and `candidate` exchanged and th
    those stays as it is. Two differences: a payload that was published as JSON has no `data`, and `messageId` has
    another form.
 2. Declare the topic in the rules and permit its publishers ([rules](rules.md#topics)).
-3. Point the publishers at Flyerbase. `topic.publishMessage({json, attributes})` becomes a request with the same
-   two fields:
+3. Point the publishers at Flyerbase. On Node.js, change the import to the bridge kit's `PubSub`. It publishes with the
+   function's own token, and needs `FLYERBASE_DATA_URL` and `FLYERBASE_AUTH_URL`:
 
    ```ts
-   await fetch(`${flyerbase}/v1/topics/user-signed-up/messages`, {
-     method: 'POST',
-     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-     body: JSON.stringify({ json: { uid }, attributes: { plan: 'free' } }),
-   });
+   import { PubSub } from '@flyerbase/firebase-bridge/pubsub'; // was '@google-cloud/pubsub'
+
+   await new PubSub().topic('user-signed-up').publishMessage({ json: { uid }, attributes: { plan: 'free' } });
    ```
+
+   Errors have Pub/Sub's codes. An ordering key and a callback are errors. It only publishes: it makes no topics, which
+   need no setup, and no subscriptions. Outside a function of Flyerbase, make a `new PubSub({ url, token })`.
+   In another language, send [a request](functions.md#topics) with the same fields.
 
 Publish to one side at a time, or each message is handled twice. Leave the Firebase functions in place until they have
 no message left. Messages that Google's own products publish, such as budget alerts, go on arriving in Pub/Sub:
 let a small function there pass them on.
+
+## Push messages
+
+Nothing on people's devices changes, so push messages can stay as they are. `getMessaging()` of `firebase-admin/messaging`
+goes on sending to the same tokens and topics of the Firebase project, also from a function that runs on Flyerbase. It needs
+a credential of that project, such as a service account's key in a [secret](functions.md#secrets).
+
+Move them if you want the [Messaging API](messaging.md) to keep the devices: it sends to a person instead of a token, has the
+rules decide who may send, and says which device got a message. It hands the messages to FCM with your project's credential.
+The app then registers its token with `POST /v1/messaging/devices` and subscribes to topics there, and the server sends
+with `POST /v1/messaging/messages`. Firebase has no list of a topic's devices, so each device subscribes again
+when the new version of the app first runs. Send to both sides until enough of them have, to different people, or
+somebody gets a message twice.
 
 ## Move functions of users
 

@@ -1099,7 +1099,7 @@ stays. A webhook's sender needs the new host.
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
-| `onMessagePublished` | `trigger.topic`, with the topic's name. Its publishers [change](../../docs/migrating-from-firebase.md#move-a-pubsub-topic) |
+| `onMessagePublished` | `trigger.topic`, with the topic's name. Its publishers [change one import](../../docs/migrating-from-firebase.md#move-a-pubsub-topic) |
 | `auth.user().onCreate`, `onDelete`, `onUserCreated`, `onUserDeleted` | `trigger.user`, with `created` or `deleted` |
 | `beforeUserCreated`, `beforeUserSignedIn` | no trigger: the program says what to [set in the Auth API](#run-a-blocking-function) |
 | `retryConfig` of a task queue | `delivery.maxDeliver`, 3 without `maxAttempts` as on Firebase, and `delivery.backoff` |
