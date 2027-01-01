@@ -110,14 +110,16 @@ fi
 "$ROOT/hack/operator-ready.sh" $NS
 # A service account stands in for a CI job that may deploy previews of the site www, and
 # another one's token for the ID token of somebody who signs in with their provider. A
-# third is the identity of a job's runs.
-jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" --arg sub "system:serviceaccount:$NS:ci" '{
+# third is the identity of a job's runs. The hook is a function of the step "a Firebase
+# codebase", so nobody signs in with their provider before that.
+jq -n --arg iss "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" --arg ns "$NS" --arg sub "system:serviceaccount:$NS:ci" '{
   upstreams: ([{
     issuer: $iss, audience: "fb-demo-dev", kind: "deployer",
     jwksUrl: "https://kubernetes.default.svc/openid/v1/jwks",
     caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
     tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token"
   }] | . + [.[0] | .audience = "e2e-people" | .kind = "user"] + [.[0] | .audience = "flyerbase-auth" | .kind = "workload"]),
+  hooks: {beforeUserSignedIn: "http://vet-sign-in.\($ns).svc.cluster.local"},
   workloads: [{name: "exporter", workload: ($sub | sub(":ci$"; ":exporter")), roles: []}],
   deployers: [{name: "www-previews", issuer: $iss, subject: $sub, allow: ["hosting:www/ci-*", "config:ci-*"]}]
 }' >"$OUT/e2e-auth-config.json"
@@ -194,6 +196,15 @@ forward nats nats 14222 4222
 forward observability jaeger 18686 16686
 forward observability prometheus 19090 9090
 sleep 3
+
+# claims prints what the token on its input says.
+claims() { jq -R 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson'; }
+# sign_in signs a service account in as a person with a provider, and prints the answer.
+sign_in() {
+  curl -sS http://127.0.0.1:18080/v1/token -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+    -d subject_token_type=urn:ietf:params:oauth:token-type:id_token \
+    --data-urlencode "subject_token=$(kubectl -n $NS create token "$1" --audience e2e-people)"
+}
 
 log "sign in"
 TOKEN=$(curl -fsS -X POST http://127.0.0.1:18080/v1/accounts:signInAnonymously | jq -r .access_token)
@@ -595,7 +606,7 @@ done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
 
 log "a Firebase codebase"
-# One function of each of six kinds (hack/e2e/codebase), deployed by one command and
+# One function of each of eight kinds (hack/e2e/codebase), deployed by one command and
 # reached the way that a Firebase app reaches them.
 whole() { "$OUT/flyerbase-cli" functions deploy -namespace $NS -codebase whole "$@" "$OUT/codebase.yaml"; }
 # welcome reads a secret, so without it nothing is deployed.
@@ -603,7 +614,7 @@ greeting() { printf '%s\n' "$1" | "$OUT/flyerbase-cli" functions:secrets:set GRE
 ! whole -wait 0s >"$OUT/unset.txt" 2>&1 && grep -qF 'functions secrets set GREETING' "$OUT/unset.txt" || fail "a deploy without the secret said $(cat "$OUT/unset.txt")"
 greeting hello || fail "the secret wasn't set"
 whole -wait 6m || { kubectl -n $NS get functions,pods || true; fail "the codebase wasn't deployed"; }
-[ "$(whole | grep -c ': unchanged$')" = 6 ] || fail "the second deploy of the codebase changed something"
+[ "$(whole | grep -c ': unchanged$')" = 8 ] || fail "the second deploy of the codebase changed something"
 saw() { # Function, what its log has to say
   local said
   for _ in $(seq 1 60); do
@@ -655,6 +666,24 @@ saw every-minute "everyMinute ran"
 curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/topics/user-signed-up/messages -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"json\": {\"uid\": \"$ORDER\"}, \"attributes\": {\"plan\": \"free\"}}" || fail "the message wasn't taken"
 saw welcome "welcome got $ORDER free hello"
+# Somebody new, here without an account. Until the dispatcher has the trigger it misses people.
+for _ in $(seq 1 15); do
+  NEW=$(curl -fsS -X POST http://127.0.0.1:18080/v1/accounts:signInAnonymously | jq -r .access_token | claims | jq -r .sub)
+  sleep 4
+  kubectl -n $NS logs -l serving.knative.dev/service=greet-user -c function --tail=-1 2>/dev/null | grep -F "greetUser saw $NEW" && break
+done
+saw greet-user "greetUser saw $NEW"
+# The Auth API asks vetSignIn about everybody who signs in with their provider.
+for NAME in ben mallory; do kubectl -n $NS create serviceaccount $NAME --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done
+for _ in $(seq 1 15); do
+  SAID=$(sign_in ben)
+  jq -e .access_token <<<"$SAID" >/dev/null 2>&1 && break
+  sleep 2
+done
+VETTED=$(jq -r .access_token <<<"$SAID" | claims | jq -r .claims.vetted) || true
+[ "$VETTED" = "system:serviceaccount:$NS:ben" ] || fail "vetSignIn let ben in with '$VETTED': $(jq -c 'del(.access_token, .refresh_token)' <<<"$SAID")"
+SAID=$(sign_in mallory)
+jq -ce 'select((has("access_token") | not) and (.error_description | contains("mallory isn\u0027t welcome")))' <<<"$SAID" || fail "mallory signed in, or for another reason not: $(jq -c 'del(.access_token, .refresh_token)' <<<"$SAID")"
 # A new value reaches it without a deploy. The old revision may still take a message or two.
 greeting goodbye | grep -F 'starting again with it: welcome' || fail "a new value of the secret didn't start welcome again"
 for _ in $(seq 1 30); do
@@ -724,8 +753,9 @@ kubectl -n $NS delete function/rejects --wait=false >/dev/null
 # Not before: until the dispatcher learns that a function is gone it gives up on what it
 # sends there, and that alert, of the same namespace, would hold back the one above for five
 # minutes. It learns so within seconds, and not when the kubelet next looks by itself.
-LEFT=$(kubectl -n $NS get configmap flyerbase-triggers -o jsonpath='{.data.triggers\.json}' | jq '[.triggers[].name | select(IN("fn-on-order", "fn-resize-photo", "fn-every-minute", "fn-welcome", "fn-rejects") | not)] | length')
-kubectl -n $NS delete function -l flyerbase.dev/codebase=whole >/dev/null
+LEFT=$(kubectl -n $NS get configmap flyerbase-triggers -o jsonpath='{.data.triggers\.json}' | jq '[.triggers[].name | select(IN("fn-on-order", "fn-resize-photo", "fn-every-minute", "fn-welcome", "fn-greet-user", "fn-rejects") | not)] | length')
+# vet-sign-in stays: without it nobody signs in with their provider.
+kubectl -n $NS delete function -l flyerbase.dev/codebase=whole --field-selector metadata.name!=vet-sign-in >/dev/null
 for i in $(seq 1 30); do
   APPLIED=$(kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=-1 | jq -R 'fromjson? | select(.message == "triggers applied") | .count' | tail -1)
   [ "$APPLIED" = "$LEFT" ] && break
@@ -765,14 +795,11 @@ grep -qF "$SUBJECT" <<<"$(logs comes-and-goes -revision comes-and-goes-00001 -fi
 [ -n "$(logs echo -builds -n 5)" ] || fail "nothing of what echo's build wrote"
 # An admin reads them with their own sign-in, without the cluster.
 kubectl -n $NS create serviceaccount ana --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-curl -fsS http://127.0.0.1:18080/v1/token -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
-  -d subject_token_type=urn:ietf:params:oauth:token-type:id_token \
-  --data-urlencode "subject_token=$(kubectl -n $NS create token ana --audience e2e-people)" >"$OUT/ana.json" || fail "ana can't sign in"
-ANA=$(jq -r .access_token "$OUT/ana.json")
+ANA=$(sign_in ana | jq -re .access_token) || fail "ana can't sign in: $(sign_in ana | jq -c .error_description)"
 as_ana() { FLYERBASE_TOKEN=$ANA "$OUT/flyerbase-cli" functions logs comes-and-goes -url http://127.0.0.1:18081 "$@"; }
 if SAID=$(as_ana 2>&1); then fail "somebody without the role read logs: $SAID"; fi
 grep -q 403 <<<"$SAID" || fail "without the role: $SAID"
-"$OUT/flyerbase-cli" users roles "$(jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson.sub' <<<"$ANA")" admin \
+"$OUT/flyerbase-cli" users roles "$(claims <<<"$ANA" | jq -r .sub)" admin \
   -project demo -env dev -nats nats://localhost:14222
 for _ in $(seq 1 15); do SAID=$(as_ana -field "subject=$SUBJECT" 2>&1) && break; sleep 1; done
 grep -qF "$SUBJECT" <<<"$SAID" || fail "ana, who is an admin, got: $SAID"
