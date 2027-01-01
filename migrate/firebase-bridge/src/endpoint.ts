@@ -27,6 +27,16 @@ const secondNames: Record<string, string> = {
   "google.pubsub.topic.publish": "google.cloud.pubsub.topic.v1.messagePublished",
 };
 
+const mirrors = Symbol.for("flyerbase.dev/mirrors"); // an app may have a copy of the kit of its own
+
+/** Notes on a function that it copies out of Firebase, so that it is never run on Flyerbase, where it would copy onto itself. */
+export function mirroring<F extends object>(fn: F): F {
+  return Object.defineProperty(fn, mirrors, { value: true });
+}
+
+/** Whether the function is one of the kit's own that copy out of Firebase. */
+export const isMirroring = (fn: unknown): boolean => typeof fn === "function" && mirrors in fn;
+
 /** Whether the function is of the 1st generation (firebase-functions/v1). */
 export const isFirstGen = (endpoint: Endpoint | undefined): boolean => endpoint?.platform === "gcfv1";
 

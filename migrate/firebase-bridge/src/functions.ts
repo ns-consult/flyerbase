@@ -5,6 +5,7 @@
 import { logger } from "firebase-functions";
 import { onDocumentWrittenWithAuthContext, type DocumentOptions } from "firebase-functions/v2/firestore";
 import { onObjectDeleted, onObjectFinalized, onObjectMetadataUpdated, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
+import { mirroring } from "./endpoint.js";
 import { changeFromEvent, type WrittenEventLike } from "./firestore.js";
 import { applyGroup, type GroupOptions, type GroupSource } from "./groups.js";
 import type { StorageMirror, StorageOutcome } from "./storage.js";
@@ -74,7 +75,7 @@ export function mirrorDocuments(pattern: string, opts: MirrorDocumentsOptions) {
   const include = (path: string) => !excluded(path) && (opts.include?.(path) ?? true);
   const get = () => (mirror ??= typeof opts.mirror === "function" ? opts.mirror() : opts.mirror);
   const getGroups = () => (groups ??= typeof opts.groups === "function" ? opts.groups() : opts.groups);
-  return onDocumentWrittenWithAuthContext({ retry: true, ...opts.trigger, document: pattern }, async (event): Promise<Outcome | "excluded"> => {
+  return mirroring(onDocumentWrittenWithAuthContext({ retry: true, ...opts.trigger, document: pattern }, async (event): Promise<Outcome | "excluded"> => {
     if (bridgesOwn(event.document) || excluded(event.document)) return "excluded";
     const change = changeFromEvent(event as unknown as WrittenEventLike);
     const source = getGroups();
@@ -96,7 +97,7 @@ export function mirrorDocuments(pattern: string, opts: MirrorDocumentsOptions) {
       logger.error("group not mirrored", { path: change.path, reason: e.reason, group: e.group, members: e.paths.length, error: e.message });
       return "blocked";
     }
-  });
+  }));
 }
 
 /**
@@ -161,5 +162,9 @@ export function mirrorObjects(opts: MirrorObjectsOptions) {
     logger.info("mirrored object", { name, outcome, generation: event.data.generation });
     return outcome;
   };
-  return { finalized: onObjectFinalized(options, handler), deleted: onObjectDeleted(options, handler), metadataUpdated: onObjectMetadataUpdated(options, handler) };
+  return {
+    finalized: mirroring(onObjectFinalized(options, handler)),
+    deleted: mirroring(onObjectDeleted(options, handler)),
+    metadataUpdated: mirroring(onObjectMetadataUpdated(options, handler)),
+  };
 }

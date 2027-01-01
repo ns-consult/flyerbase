@@ -6,7 +6,7 @@
 
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { decodeData, Timestamp, type Data } from "@flyerbase/web";
-import { endpointOf, isFirstGen, type Endpoint } from "./endpoint.js";
+import { endpointOf, isFirstGen, isMirroring, type Endpoint } from "./endpoint.js";
 import { configOfProject } from "./firebase-config.js";
 import { documentEventData, documentEventJSON, type EventDocument } from "./firestore-event.js";
 import { RefPath } from "./firestore.js";
@@ -28,6 +28,15 @@ const documentKinds: Record<string, { name: string; takes: string[] }> = {
   deleted: { name: "onDocumentDeleted", takes: ["deleted", "erased"] },
   written: { name: "onDocumentWritten", takes: ["created", "updated", "deleted", "erased"] },
 };
+
+/** The event without the "WithAuthContext" of onDocumentCreatedWithAuthContext and its like, which get the same event and who caused it. */
+export const withoutAuth = (eventType: string): string => (eventType.startsWith(firestoreEvent) ? eventType.replace(/\.withAuthContext$/, "") : eventType);
+
+/**
+ * Who made a change, by what Flyerbase calls them, as Firebase's authType. It
+ * has no word for a person, who is "unknown" there too.
+ */
+const authTypes = new Map([["unauthenticated", "unauthenticated"], ["workload", "service_account"], ["agent", "service_account"], ["system", "system"]]);
 
 /** The kinds of file functions. Flyerbase's events have the same names as Firebase's. */
 const objectKinds: Record<string, string> = { finalized: "onObjectFinalized", deleted: "onObjectDeleted" };
@@ -51,6 +60,9 @@ interface CloudEvent {
   subject: string;
   time: string;
   specversion: string;
+  /** Who caused it: user, workload and so on, and their id. */
+  authtype?: string;
+  authid?: string;
   /** The trace of the write that caused it. */
   traceparent?: string;
   /** Flyerbase-Delivery-Attempt, as the dispatcher sent it. */
@@ -76,12 +88,13 @@ type AnyFunction = ((...args: unknown[]) => unknown) & {
 export function runnable(name: string, exported: unknown, decodes = false): Runnable {
   const fn = exported as AnyFunction;
   const endpoint = endpointOf(exported);
+  if (isMirroring(exported)) throw new Error(`${name} copies from Firebase to Flyerbase, so it stays on Firebase`);
   if (endpoint?.platform === "gcfv2" || isFirstGen(endpoint)) {
     const first = isFirstGen(endpoint);
     if (endpoint!.scheduleTrigger) return first ? firstSchedule(fn) : schedule(fn);
     if (endpoint!.taskQueueTrigger) return onTask(fn, first);
     const type = endpoint!.eventTrigger?.eventType ?? "";
-    const kind = type.startsWith(firestoreEvent) ? type.slice(firestoreEvent.length) : "";
+    const kind = type.startsWith(firestoreEvent) ? withoutAuth(type).slice(firestoreEvent.length) : "";
     if (Object.hasOwn(documentKinds, kind)) return onDocument(fn, endpoint!, kind, decodes);
     if (type === messagePublished) return onMessage(fn, first);
     if (Object.hasOwn(userEvents, type)) {
@@ -144,7 +157,7 @@ function onDocument(fn: AnyFunction, endpoint: Endpoint, kind: string, decodes: 
         const { name: resource, oldValue = {}, value = {} } = images(e, change, path);
         return firstCall(fn, e, `google.firestore.document.${firstKinds[kind]}`, "firestore.googleapis.com", resource, documentEventJSON({ oldValue, value }));
       }
-      const event = toFirebase(e, kind, change, path, decodes);
+      const event = toFirebase(e, trigger.eventType, change, path, decodes);
       return async () => void (await fn(event));
     },
   };
@@ -164,9 +177,15 @@ function pathMatcher(pattern: string): (path: string) => boolean {
 
 const projectOf = (e: CloudEvent): string => process.env.GCLOUD_PROJECT || /\/projects\/([^/]+)/.exec(e.source)?.[1] || "flyerbase";
 
+/** The database that the event comes from. Flyerbase's default one has no brackets. */
+function databaseOf(e: CloudEvent): string {
+  const name = /\/databases\/([^/]+)$/.exec(e.source)?.[1];
+  return name === undefined || name === "default" ? "(default)" : name;
+}
+
 /** The document's name, and the document before the change and after it, as far as there is one. */
 function images(e: CloudEvent, change: string, path: string): { name: string; oldValue?: EventDocument; value?: EventDocument } {
-  const name = `projects/${projectOf(e)}/databases/(default)/documents/${path}`;
+  const name = `projects/${projectOf(e)}/databases/${databaseOf(e)}/documents/${path}`;
   const [second, fraction] = normTime(e.time).split(/[.Z]/);
   const time = new Timestamp(Date.parse(`${second}Z`) / 1000, Number(fraction));
   const image = (key: "old" | "new"): EventDocument => {
@@ -185,22 +204,25 @@ function images(e: CloudEvent, change: string, path: string): { name: string; ol
 }
 
 /** The event that Firebase sends for the change. */
-function toFirebase(e: CloudEvent, kind: string, change: string, path: string, decodes: boolean): Record<string, unknown> {
+function toFirebase(e: CloudEvent, type: string, change: string, path: string, decodes: boolean): Record<string, unknown> {
   const project = projectOf(e);
+  const database = databaseOf(e);
   const { oldValue, value } = images(e, change, path);
   return {
     specversion: "1.0",
     id: e.id,
-    source: `//firestore.googleapis.com/projects/${project}/databases/(default)`,
-    type: firestoreEvent + kind,
+    source: `//firestore.googleapis.com/projects/${project}/databases/${database}`,
+    type,
     subject: e.subject,
     time: e.time,
     ...(e.traceparent && { traceparent: e.traceparent }),
     datacontenttype: "application/protobuf",
     project,
     location: "",
-    database: "(default)",
+    database,
     namespace: "(default)",
+    // firebase-functions makes authType and authId of these.
+    ...(type !== withoutAuth(type) && { authtype: authTypes.get(e.authtype ?? "") ?? "unknown", ...(e.authid && { authid: e.authid }) }),
     document: decodes ? path.replaceAll("%", "%25") : path,
     data: documentEventData({ oldValue, value }),
   };
@@ -462,7 +484,10 @@ function readEvent(h: IncomingHttpHeaders, body: string): CloudEvent {
     throw new BadEvent(`the event's data is not JSON: ${(err as Error).message}`);
   }
   if (!isMap(data)) throw new BadEvent("the event's data is not a JSON object");
-  return { ...e, specversion: header(h, "ce-specversion"), deliveryAttempt: header(h, "flyerbase-delivery-attempt"), traceparent: header(h, "traceparent") || undefined, data };
+  return {
+    ...e, specversion: header(h, "ce-specversion"), deliveryAttempt: header(h, "flyerbase-delivery-attempt"), traceparent: header(h, "traceparent") || undefined,
+    authtype: header(h, "ce-authtype") || undefined, authid: header(h, "ce-authid") || undefined, data,
+  };
 }
 
 /**
