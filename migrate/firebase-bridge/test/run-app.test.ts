@@ -48,7 +48,9 @@ async function start(source: Buffer, env: Record<string, string>): Promise<Runni
       s.close(() => done(port));
     });
   });
-  const child = spawn(process.execPath, [main, file], { env: { PATH: process.env.PATH ?? "", PORT: String(port), ...env } });
+  // Where memory is limited, as in the checker's image, WebAssembly needs the options that this process has: fetch and ES modules use it.
+  const { PATH = "", NODE_OPTIONS = "" } = process.env;
+  const child = spawn(process.execPath, [main, file], { env: { PATH, NODE_OPTIONS, PORT: String(port), ...env } });
   let log = "";
   for (const s of [child.stdout, child.stderr]) s.on("data", (b: Buffer) => void (log += b.toString()));
   child.once("exit", () => rmSync(dir, { recursive: true, force: true }));
