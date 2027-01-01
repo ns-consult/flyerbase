@@ -175,26 +175,23 @@ func plainFunctions(raw []byte) ([]byte, error) {
 	return json.Marshal(config)
 }
 
+var (
+	wordStart  = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	wordsEnd   = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
+	betweenFns = regexp.MustCompile(`[-._$]+`)
+)
+
 // functionName is the name of the Function resource for a function that Firebase calls
-// name: placeOrder is place-order, since a resource can't have capitals.
+// name: placeOrder is place-order, since a resource can't have capitals. functionName of
+// the bridge kit (migrate/firebase-bridge/src/codebase.ts) gives the resource its name, so
+// the two have to agree: both are tested with testdata/function-names.json.
 func functionName(name string) string {
-	upper := func(i int) bool { return i < len(name) && name[i] >= 'A' && name[i] <= 'Z' }
-	lower := func(i int) bool { return i < len(name) && name[i] >= 'a' && name[i] <= 'z' }
-	var b strings.Builder
-	for i := range len(name) {
-		switch {
-		case name[i] == '_':
-			b.WriteByte('-')
-		case upper(i):
-			if i > 0 && name[i-1] != '-' && name[i-1] != '_' && (!upper(i-1) || lower(i+1)) {
-				b.WriteByte('-')
-			}
-			b.WriteByte(name[i] - 'A' + 'a')
-		default:
-			b.WriteByte(name[i])
-		}
+	if ValidName("function", name) == nil {
+		return name
 	}
-	return b.String()
+	name = wordStart.ReplaceAllString(name, "$1-$2")
+	name = wordsEnd.ReplaceAllString(name, "$1-$2")
+	return strings.ToLower(strings.Trim(betweenFns.ReplaceAllString(name, "-"), "-"))
 }
 
 var forbiddenHeaders = map[string]bool{

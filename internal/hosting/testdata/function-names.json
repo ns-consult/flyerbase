@@ -1,0 +1,20 @@
+{
+  "api": "api",
+  "place-order": "place-order",
+  "placeOrder": "place-order",
+  "PlaceOrder": "place-order",
+  "webhook-onPaid": "webhook-on-paid",
+  "my_fn": "my-fn",
+  "My_Fn": "my-fn",
+  "my__fn": "my-fn",
+  "_private": "private",
+  "placeOrder_": "place-order",
+  "send_Email": "send-email",
+  "getURLFor": "get-url-for",
+  "exportPDF": "export-pdf",
+  "HTMLToPdf": "html-to-pdf",
+  "v2Orders": "v2-orders",
+  "on2FA": "on2-fa",
+  "aBcDE": "a-bc-de",
+  "ABTest": "ab-test"
+}

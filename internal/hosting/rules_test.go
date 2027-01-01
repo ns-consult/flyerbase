@@ -2,10 +2,12 @@ package hosting
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -241,7 +243,7 @@ func TestRewritesTakeFirebasesFunctionNames(t *testing.T) {
 	}
 	for given, says := range map[string]string{
 		`"Place Order"`:                              `"Place Order"`,
-		`"placeOrder_"`:                              `"placeOrder_"`,
+		`"place/order"`:                              `"place/order"`,
 		`"` + strings.Repeat("aB", 25) + `"`:         "aBaB",
 		`{}`:                                         "rewrites[0]: function: functionId is required",
 		`{"functionId": "a b"}`:                      `"a b"`,
@@ -256,5 +258,26 @@ func TestRewritesTakeFirebasesFunctionNames(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: %v, want it to say %s", given, err, says)
 		}
+	}
+}
+
+// The bridge kit names the resources, and its own test reads the same file.
+func TestFunctionNamesAreTheBridgeKits(t *testing.T) {
+	raw, err := os.ReadFile("testdata/function-names.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names map[string]string
+	if err := json.Unmarshal(raw, &names); err != nil || len(names) == 0 {
+		t.Fatalf("%d names: %v", len(names), err)
+	}
+	for given, want := range names {
+		if got := functionName(given); got != want {
+			t.Errorf("%s is %s, want %s", given, got, want)
+		}
+	}
+	// A resource that is there by this name already.
+	if got := functionName("a--b"); got != "a--b" {
+		t.Errorf("a--b is %s", got)
 	}
 }
