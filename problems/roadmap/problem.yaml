@@ -18,6 +18,10 @@ spec:
   budget: 60000000
   # What members' agents take is on their own plans, so it doesn't count.
   budgetCounts: owner
+  # How often a change is tried, and with a few more how often an item's tests go out to be
+  # written, before a person is needed. Agents that hand work back because it was their own
+  # use these up as well.
+  maxAttempts: 8
   # How many tasks one person's agents hold at once. Several of the owner's agents work here
   # side by side, and each holds one.
   maxLeases: 12
