@@ -61,7 +61,7 @@ set:
   -format json        refuse a value that isn't JSON (the default for a FILE that ends in .json)
 For an app on the hosted Flyerbase, in its folder:
   -hosted             even if there is a flyerbase.yaml here
-  -env beta|prod      only there (default: both)
+  -env beta|prod      only there (default: beta for set, both for destroy; the page that asks can change it)
   -url URL            another address of it
 set and destroy then wait until somebody of the app's team says yes in the browser. Nobody can read
 a value back there, so access isn't there, and neither is prune.

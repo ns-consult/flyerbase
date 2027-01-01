@@ -160,14 +160,15 @@ flyerbase deploy -pull    # only brings the folder up to date with what is onlin
 Keys are secrets, which are in no file and no version:
 
 ```sh
-flyerbase functions secrets set STRIPE_KEY             # asks for the value; -env beta is for the beta alone
+flyerbase functions secrets set STRIPE_KEY             # asks for the value, for the beta; -env prod is for the app
 flyerbase functions secrets get                        # names, never a value
 flyerbase functions secrets destroy STRIPE_KEY
 ```
 
 The key in the folder is not enough to set one, since the AI tools that work there have it too. So the command shows an
 address and a number, and somebody of the app's team says yes there in the browser. The app's Settings page does the same without
-a command. Nobody can read a value back. A release doesn't bring the beta's secrets along, and its page says which ones the app lacks.
+a command. Nobody can read a value back. But the code of a function can, whoever wrote it, an AI tool too. So give
+the beta a key for trying things out, and look at what changed before you release code that uses the real one. A release doesn't bring the beta's secrets along, and its page says which ones the app lacks.
 
 ## Another environment
 
