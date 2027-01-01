@@ -833,8 +833,9 @@ spec:
 - An `HttpsError` refuses the sign-in with its message. Any other error refuses it too, and is in the log.
 - Of the answer `customClaims` (a list of texts called `roles` becomes the user's roles), `sessionClaims`, `displayName`,
   `emailVerified: true` and `disabled` count. `photoURL` has no counterpart, which the log says.
-- The Auth API doesn't tell `ipAddress`, `userAgent` and `locale`. Reading one is an error, so a function that
-  checks them keeps everybody out instead of letting everybody in.
+- `ipAddress` is the address that the [edge](../../docs/edge.md) saw. Where there is none, as on your own computer, reading it is
+  an error, so a function that checks it keeps people out instead of letting everybody in. Reading `locale`
+  always is.
 - `additionalUserInfo.profile` and `credential.claims` have the [attributes](../../docs/auth-api.md#which-provider-somebody-came-through)
   that the Auth API's configuration chooses. A function that asks for the provider's tokens (`idToken`, `accessToken`,
   `refreshToken`) is refused, and so are `beforeEmailSent` and `beforeSmsSent`.

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
@@ -67,4 +68,39 @@ func TestHooksChangeTheUserAndTheSession(t *testing.T) {
 	in(403)
 	answers[auth.BeforeUserCreated] = `{"sessionClaims":{"a":1}}`
 	e.signIn(403, e.idp.token(t, "bo", "flyerbase-app", nil))
+}
+
+// A hook hears the address that the edge saw, not the one that the caller claims.
+func TestHooksHearWhoCalls(t *testing.T) {
+	e := setup(t)
+	var got []auth.HookRequest
+	e.hook = func(_ http.ResponseWriter, req auth.HookRequest) { got = append(got, req) }
+	for _, c := range []struct{ forwarded, agent, want string }{
+		{"198.51.100.1, 203.0.113.7", "Browser/1", "203.0.113.7"},
+		{"2001:db8:1:2:3:4:5:6", "", "2001:db8:1:2:3:4:5:6"},
+		{"203.0.113.7, 10.0.0.1", "Browser/2", ""},
+		{"", "Browser/3", ""}, // from this computer
+	} {
+		form := url.Values{"grant_type": {auth.GrantTokenExchange}, "subject_token_type": {auth.TokenTypeIDToken}, "subject_token": {e.idp.token(t, "ana", "flyerbase-app", nil)}}
+		r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, e.api.URL+"/v1/token", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("User-Agent", c.agent)
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		got = nil
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(got) == 0 {
+			t.Fatalf("%q: %s, %d hooks", c.forwarded, resp.Status, len(got))
+		}
+		for _, req := range got {
+			if req.IPAddress != c.want || req.UserAgent == nil || *req.UserAgent != c.agent {
+				t.Errorf("%q: %s heard %q, %v", c.forwarded, req.Hook, req.IPAddress, req.UserAgent)
+			}
+		}
+	}
 }

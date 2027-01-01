@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/clientaddr"
 )
 
 // Blocking hook names, as in Firebase.
@@ -40,6 +43,34 @@ type HookRequest struct {
 	Upgrading bool          `json:"upgrading,omitempty"`
 	// SignIn is the provider behind the sign-in. Provider can be one that brokers it.
 	SignIn *SignIn `json:"signIn,omitempty"`
+	// IPAddress is the caller's public address, as the edge saw it. It is missing
+	// where that isn't known.
+	IPAddress string `json:"ipAddress,omitempty"`
+	// UserAgent is the program that the caller says they use, which can be empty.
+	UserAgent *string `json:"userAgent,omitempty"`
+}
+
+// maxUserAgent is how much of a User-Agent a hook gets, in bytes.
+const maxUserAgent = 512
+
+// callerKey is the context key of what hooks get to know of the caller.
+type callerKey struct{}
+
+type hookCaller struct{ addr, agent string }
+
+// tellCaller keeps who calls for the hooks that the request runs.
+func tellCaller(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var c hookCaller
+		if a, ok := clientaddr.Exact(r); ok {
+			c.addr = a.String()
+		}
+		c.agent = r.UserAgent()
+		if len(c.agent) > maxUserAgent {
+			c.agent = strings.ToValidUTF8(c.agent[:maxUserAgent], "")
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+	})
 }
 
 // HookResponse is an optional answer. Roles and Claims, when one is present,
@@ -106,6 +137,9 @@ func (r *HookResponse) changes() bool {
 func (h *Hooks) Call(ctx context.Context, req HookRequest) (*HookResponse, error) {
 	if h == nil || h.URLs[req.Hook] == "" {
 		return nil, nil
+	}
+	if c, ok := ctx.Value(callerKey{}).(hookCaller); ok {
+		req.IPAddress, req.UserAgent = c.addr, &c.agent
 	}
 	t := h.Timeout
 	if t == 0 {

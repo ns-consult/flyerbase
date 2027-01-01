@@ -946,12 +946,18 @@ Configured per hook name. The Auth API POSTs:
 {"hook": "beforeUserCreated", "project": "acme", "env": "dev",
  "user": {"uid": "...", "anonymous": true, "email": "...", "emailVerified": true, "displayName": "..."},
  "provider": {"issuer": "...", "sub": "..."}, "upgrading": true,
- "signIn": {"provider": "saml.acme", "sub": "ann@acme.example", "attributes": {"department": "Fireworks"}}}
+ "signIn": {"provider": "saml.acme", "sub": "ann@acme.example", "attributes": {"department": "Fireworks"}},
+ "ipAddress": "203.0.113.7", "userAgent": "Mozilla/5.0 ..."}
 ```
 
 `signIn` says [which provider](#which-provider-somebody-came-through) somebody came
 through, also if a realm brokers it. To let a company's people in through its own provider only, refuse
 any other `signIn.provider` for their addresses.
+
+`ipAddress` is the caller's public address, the last one in `X-Forwarded-For`, which the
+[edge](edge.md) sets. It is missing where there is none, such as on your own computer, so a hook that checks it
+should refuse then. If a server of yours exchanges the token for somebody, it is the server's. `userAgent` is what the
+caller says of their program, at most 512 bytes of it.
 
 A 2xx with an empty body allows. A 2xx with `{"roles": [...], "claims": {...}}`
 allows and stores those on the user. `{"deny": "reason"}`, any other status, a
