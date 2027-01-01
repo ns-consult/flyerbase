@@ -157,6 +157,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
+- The bridge kit's backfill and checks also run against `flyerbase-emulator`, to try the copy of a Firebase project
+  before there is a cluster
+  ([Try the copy on your computer](migrate/firebase-bridge/README.md#try-the-copy-on-your-computer)).
 - `PubSub` of the bridge kit publishes from server code to Flyerbase's topics, like the one of `@google-cloud/pubsub`
   ([Move a Pub/Sub topic](docs/migrating-from-firebase.md#move-a-pubsub-topic)).
 - `getStorage()` of the bridge kit reads and writes Flyerbase's files from server code, with the calls of

@@ -19,18 +19,17 @@ export interface Emulator {
   stop(): Promise<void>;
 }
 
-/** extra are more flags of the emulator. */
-export async function startEmulator(extra: string[] = []): Promise<Emulator> {
+/** extra are more flags of the emulator. With imported, a directory, it has that ruleset and not the bridge's. */
+export async function startEmulator(extra: string[] = [], imported?: string): Promise<Emulator> {
   const bin = process.env.FLYERBASE_EMULATOR;
   const args = [
     "-addr",
     "127.0.0.1:0",
     "-pg",
     pg!,
-    "-rules",
-    path.join(pkg, "test/rules"),
-    "-types",
-    "items=Item,others=Item,_mirror=MirrorEntry,_mirror_conflicts=MirrorConflict,_mirror_backfill=MirrorBackfill,_mirror_parity=MirrorParity,_mirror_origins=MirrorOrigin,_mirror_events=MirrorEvent,_mirror_objects=MirrorObject",
+    ...(imported ? ["-firestore-ruleset", path.join(pkg, imported)] : ["-rules", path.join(pkg, "test/rules")]),
+    ...(imported ? [] : ["-types",
+    "items=Item,others=Item,_mirror=MirrorEntry,_mirror_conflicts=MirrorConflict,_mirror_backfill=MirrorBackfill,_mirror_parity=MirrorParity,_mirror_origins=MirrorOrigin,_mirror_events=MirrorEvent,_mirror_objects=MirrorObject"]),
     ...extra,
   ];
   const child: ChildProcess = bin

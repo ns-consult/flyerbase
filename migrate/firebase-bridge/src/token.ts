@@ -61,6 +61,13 @@ export function exchangedToken(authUrl: string, mine: () => Promise<string>, f: 
   };
 }
 
+/** What the bridge's programs sign in with: FLYERBASE_TOKEN as it is, or else the Google identity of the machine that they run on. */
+export function bridgeToken(env: NodeJS.ProcessEnv = process.env): string | (() => Promise<string>) {
+  if (env.FLYERBASE_TOKEN) return env.FLYERBASE_TOKEN;
+  if (!env.FLYERBASE_AUTH_URL) throw new Error("FLYERBASE_AUTH_URL is required, or FLYERBASE_TOKEN");
+  return googleWorkloadToken({ authUrl: env.FLYERBASE_AUTH_URL, audience: env.FLYERBASE_AUDIENCE ?? "flyerbase-auth" });
+}
+
 /** The workload token of the function or pod that this runs in, from the service account token that a Function has. */
 export function podToken(authUrl: string): () => Promise<string> {
   const file = process.env.FLYERBASE_SA_TOKEN_FILE ?? "/var/run/secrets/flyerbase/token";

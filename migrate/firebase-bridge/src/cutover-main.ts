@@ -1,8 +1,8 @@
 // The cutover check's entry point (docs/migrating-from-firebase.md, "5. Flip
 // reads"). Configuration comes from the environment:
 //
-//   FLYERBASE_URL, FLYERBASE_AUTH_URL, FLYERBASE_AUDIENCE, FIRESTORE_PROJECT
-//                          as for the parity job (parity-main.ts)
+//   FLYERBASE_URL, FLYERBASE_AUTH_URL, FLYERBASE_AUDIENCE, FLYERBASE_TOKEN,
+//   FIRESTORE_PROJECT      as for the parity job (parity-main.ts)
 //   CUTOVER_NAME           names the check and its stored report (default default)
 //   CUTOVER_SCOPE          comma separated: every collection that switches
 //   CUTOVER_BOUNDARY       when writes were paused, RFC 3339
@@ -28,7 +28,7 @@ import { firestoreSource, type FirestoreLike } from "./backfill.js";
 import { cutoverCheck, cutoverMetrics, cutoverPath, mayCutOver, type CutoverReport } from "./cutover.js";
 import { firestoreGroupSource, type GroupFirestoreLike } from "./groups.js";
 import { readCurrent } from "./mirror.js";
-import { googleWorkloadToken } from "./token.js";
+import { bridgeToken } from "./token.js";
 
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
@@ -39,7 +39,7 @@ const env = (k: string, d?: string) => {
 async function main(): Promise<number> {
   const db = new Flyerbase({
     url: env("FLYERBASE_URL"),
-    token: googleWorkloadToken({ authUrl: env("FLYERBASE_AUTH_URL"), audience: env("FLYERBASE_AUDIENCE", "flyerbase-auth") }),
+    token: bridgeToken(),
   });
   const name = env("CUTOVER_NAME", "default");
   const scope = env("CUTOVER_SCOPE", "").split(",").map((s) => s.trim()).filter(Boolean);

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "source": "firestore.rules",
+  "types": [
+    {
+      "name": "Orders",
+      "template": "orders/{id}",
+      "collection": "orders",
+      "fields": {
+        "owner": {
+          "kind": "String"
+        }
+      },
+      "texts": [
+        [
+          "owner"
+        ]
+      ]
+    },
+    {
+      "name": "Stats",
+      "template": "stats/{id}",
+      "collection": "stats"
+    }
+  ],
+  "matches": [
+    "orders/{id}",
+    "stats/{id}"
+  ],
+  "workloads": true,
+  "token": {}
+}

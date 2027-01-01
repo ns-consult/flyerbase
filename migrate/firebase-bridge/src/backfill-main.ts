@@ -3,6 +3,7 @@
 //   FLYERBASE_URL        Data API base URL
 //   FLYERBASE_AUTH_URL   Auth API base URL, for the workload token
 //   FLYERBASE_AUDIENCE   audience of the Google ID token (default flyerbase-auth)
+//   FLYERBASE_TOKEN      a token to use in place of these two, as for flyerbase-emulator
 //   FIRESTORE_PROJECT    Firebase project to read (default: the ambient one)
 //   MIRROR_SOURCE        the Firestore database's name for the records of where a
 //                        change came from (default: keep none)
@@ -20,7 +21,7 @@ import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { Flyerbase } from "@flyerbase/web";
 import { backfill, firestoreSource, type FirestoreLike } from "./backfill.js";
 import { Mirror } from "./mirror.js";
-import { googleWorkloadToken } from "./token.js";
+import { bridgeToken } from "./token.js";
 
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
@@ -32,7 +33,7 @@ async function main() {
   const app = initializeApp(process.env.FIRESTORE_PROJECT ? { projectId: process.env.FIRESTORE_PROJECT } : undefined);
   const db = new Flyerbase({
     url: env("FLYERBASE_URL"),
-    token: googleWorkloadToken({ authUrl: env("FLYERBASE_AUTH_URL"), audience: env("FLYERBASE_AUDIENCE", "flyerbase-auth") }),
+    token: bridgeToken(),
   });
   const collections = process.env.BACKFILL_COLLECTIONS?.split(",").map((s) => s.trim()).filter(Boolean);
   const started = Date.now();
