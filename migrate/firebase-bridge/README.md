@@ -760,14 +760,39 @@ What the function gets, and what it doesn't:
   a string then.
 - An erased document comes without its fields.
 - `createTime` and `updateTime` of the snapshots are the time of the event.
-- `GCLOUD_PROJECT` is `FLYERBASE_PROJECT` if it isn't set. What the function reads
-  and writes with the Admin SDK goes where that is configured to go: to Flyerbase
-  with its [Firestore endpoint](../../docs/firestore-api.md), else to Firebase.
+- `GCLOUD_PROJECT` is `FLYERBASE_PROJECT` if it isn't set.
+- What the function reads and writes with the Admin SDK goes to Firebase, also through
+  `event.data.ref`, until you [set where its documents are](#read-and-write-documents).
 - A [topic](../../docs/functions.md#topics)'s message that was published as `json` has its text in
   `message.data` too, in base64, as Pub/Sub has it. `orderingKey` is always empty, and
   `messageId` isn't a number.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Read and write documents
+
+While a collection still lives in Firestore, a moved function goes on writing there. Once it lives in
+Flyerbase, set one variable, and the code stays as it is:
+
+```sh
+FLYERBASE_FIRESTORE_URL=https://shop-prod.example.com # the env's host, with its Firestore endpoint
+FLYERBASE_AUTH_URL=https://shop-prod.example.com/auth
+```
+
+- It holds for every Firestore client of the app: `getFirestore()`, `admin.firestore()`, and
+  `event.data.ref` and the like in events. Settings and credentials in the code don't matter then,
+  but for others than the address, such as `ignoreUndefinedProperties`.
+- It is for all collections at once. A function that needs some from Firestore still has to wait, or
+  be split.
+- The function comes as its own [Workload](../../docs/firestore-api.md#a-server-with-the-admin-sdk), so
+  your rules decide what it may do.
+- `http://127.0.0.1:8080` is for the emulator (`flyerbase-emulator -firestore 127.0.0.1:8080`). It needs no
+  `FLYERBASE_AUTH_URL`.
+- The program doesn't start if it can't do this, such as with a `firebase-admin` that is bundled into
+  the app's own file. Tried with `firebase-admin` 10, 12 and 14.
+- For a [whole codebase](#deploy-a-whole-codebase), put both in its `.env` file.
+- It is about documents only. `getAuth()`, `getFunctions()` and `getStorage()` need
+  [another import](#read-and-write-files).
 
 ### Who made the change
 

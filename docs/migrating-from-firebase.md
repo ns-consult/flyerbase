@@ -280,7 +280,9 @@ function can move before its data does.
   one side to the other.
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
-  It switches to the Data API when that collection flips in stage 6.
+  When that collection flips in stage 6, set `FLYERBASE_FIRESTORE_URL` on a function that the bridge kit runs, and
+  the same code [writes to Flyerbase](../migrate/firebase-bridge/README.md#read-and-write-documents). Or rewrite it for
+  the Data API.
 - **HTTP and callable functions.** Make each one a
   [public function](functions.md#public-functions). It gets an address, a timeout
   and request limits of its own. Then have its callers use the new address, or split
