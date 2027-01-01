@@ -207,6 +207,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A Firestore commit of more than 64 KiB failed with `UNKNOWN` if the gateway first tried a
   replica that had just died. It says `UNAVAILABLE` now, and Firebase's server SDKs send
   the commit again by themselves.
+- Any other large request that met a dead replica got a `507`, which also means that the storage
+  is full. It gets a `503` now that says it can be sent again.
 - Services notice within 30 seconds that a NATS or Postgres server is gone without a word, as
   when its machine or zone fails. They waited up to 6 minutes for NATS and 15 for Postgres.
 - The data service no longer hangs when its start fails: an index build that waited for an
