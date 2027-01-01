@@ -398,6 +398,10 @@ func merged(a, b map[string]string) map[string]string {
 
 // ready waits until the controller says of each Function, as it is now, that it is ready.
 func (d *deployment) ready(ctx context.Context, fns []*v1alpha1.Function) error {
+	// A question may take a little longer: the client refuses one right away that would have
+	// to wait for its turn past its deadline, and that isn't what there is to say here.
+	asks, done := context.WithTimeout(ctx, d.wait+10*time.Second)
+	defer done()
 	ctx, cancel := context.WithTimeout(ctx, d.wait)
 	defer cancel()
 	waiting := map[string]string{} // and why
@@ -407,8 +411,8 @@ func (d *deployment) ready(ctx context.Context, fns []*v1alpha1.Function) error 
 	for {
 		for _, name := range slices.Sorted(maps.Keys(waiting)) {
 			var fn v1alpha1.Function
-			err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: name}, &fn)
-			if ctx.Err() != nil {
+			err := d.client.Get(asks, client.ObjectKey{Namespace: d.namespace, Name: name}, &fn)
+			if err != nil && ctx.Err() != nil {
 				break
 			}
 			if err != nil {
