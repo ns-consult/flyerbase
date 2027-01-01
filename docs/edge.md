@@ -204,7 +204,10 @@ runs.
   route, with the same retry rule.
 - `BackendTrafficPolicy firestore-limits`: no request timeout on the Firestore
   routes (Listen and Write streams stay open), a 5 minute idle timeout, and the
-  same retry rule.
+  same retry rule. Envoy can only retry while it has all of the request, and over
+  HTTP/2 it keeps 64 KiB of one, whatever the connection's buffer. When more arrives
+  just before the retry, a caller gets `UNAVAILABLE` (503 over REST), and Firebase's
+  server SDKs send the commit again by themselves.
 
 - `BackendTrafficPolicy hosting-limits`: up to 10 minutes for a request, which is
   the longest that a [function behind a site](functions.md#timeouts) may take

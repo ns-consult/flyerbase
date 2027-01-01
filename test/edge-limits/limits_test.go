@@ -46,6 +46,7 @@ type setup struct {
 	to      map[string]string // where a cluster leads, if not to the test's one backend
 	weights map[string]int    // of the clusters that share a route
 	admin   string            // the address of Envoy's own pages, if there are to be any
+	dead    string            // an address where nobody listens, the second one of every route's cluster
 }
 
 // envoy starts Envoy with the translated configuration in EDGE_XDS, every
@@ -91,8 +92,13 @@ func envoy(t *testing.T, backend string, s setup) string {
 				})
 			}
 		})
+		endpoints := []any{object{"endpoint": endpoint}}
+		if s.dead != "" && strings.Contains(name, "route/") {
+			dhost, dport, _ := net.SplitHostPort(s.dead)
+			endpoints = append(endpoints, object{"endpoint": object{"address": object{"socketAddress": object{"address": dhost, "portValue": atoi(t, dport)}}}})
+		}
 		clusters = append(clusters, object{"name": name, "type": "STATIC", "loadAssignment": object{"clusterName": name,
-			"endpoints": []any{object{"lbEndpoints": []any{object{"endpoint": endpoint}}}}}})
+			"endpoints": []any{object{"lbEndpoints": endpoints}}}})
 	}
 	walk(dump.XDS, func(o object) {
 		if rc, ok := o["routeConfig"].(object); ok {

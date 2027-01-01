@@ -309,6 +309,29 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+  # Envoy can send a request to another replica only while it still has all
+  # of it, and it keeps 64 KiB of one over HTTP/2. If more arrives just as it
+  # is about to try again, it gives up with gRPC's UNKNOWN or a 507, though no
+  # replica has seen the request. Say UNAVAILABLE (which Envoy makes of a 503
+  # for gRPC) instead, and Firebase's SDKs repeat it by themselves. Keeping more
+  # would cost Envoy up to 18 MiB for each request under way.
+  responseOverride:
+    - match:
+        statusCodes: [{type: Value, value: 200}]
+        responseHeaders:
+          - name: grpc-message
+            value: {type: Exact, value: exceeded request buffer limit while retrying upstream}
+      response:
+        statusCode: 503
+        body: {type: Inline, inline: "the request reached no server, so it can be sent again"}
+    - match:
+        statusCodes: [{type: Value, value: 507}]
+        responseHeaders: # the service's own answers are JSON
+          - name: content-type
+            value: {type: Exact, value: text/plain}
+      response:
+        statusCode: 503
+        body: {type: Inline, inline: "the request reached no server, so it can be sent again"}
 ---
 # Device tokens, topics and sends.
 apiVersion: gateway.envoyproxy.io/v1alpha1

@@ -16,6 +16,7 @@ The Firebase SDKs, unchanged, against the Firestore-compatible endpoint
 | `browser.test.mjs` | `firebase/firestore` in Chromium | WebChannel, streaming and long polling |
 | `tokens.test.mjs` | the Node client and lite, with no token or a bad one | gRPC and REST |
 | `cluster.test.mjs` | `firebase-admin`, while replicas go away | gRPC |
+| `dead.test.mjs` | `firebase-admin`, while a dead replica still gets requests | gRPC |
 
 [Where each suite runs](../../docs/firestore-api.md#sdk-suites) is in the endpoint's page.
 `admin-app.mjs` and `client-app.mjs` set the SDKs up: as for the Firestore emulator, or
@@ -90,6 +91,9 @@ NATS and forwarding each other's WebChannel sessions, behind Envoy on
 the way the gateway's routes do (`deploy/gateway/env`). A few seconds into
 the run it kills one replica with `SIGKILL`; the log says when
 (`KILL_AFTER` sets it).
+
+Before that, `dead.test.mjs` sends small commits and ones of 9 MiB through :8093, where
+every second request first meets a replica that isn't there.
 
 If the killed replica had saved a commit but not answered yet, the SDK can't
 know, and sends the write or runs the transaction again, as it does against

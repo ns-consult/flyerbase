@@ -307,6 +307,7 @@ Four suites run the Firebase SDKs, unchanged
 | `contention` | `firebase-admin`, 50 transactions at once on one document | no | no | yes | no |
 | `server`, `tokens` | tokens that end during the run, or are missing or bad | no | no | yes | `tokens` |
 | `cluster` | `firebase-admin` while replicas go away | no | no | no | yes |
+| `dead` | `firebase-admin` while a dead replica still gets requests | no | yes | no | no |
 | Conformance ([below](#compatibility)) | `firebase/firestore` in Node and Chromium, and lite | yes | no | no | no |
 | Android and Apple | gRPC | yes | no | no | no |
 

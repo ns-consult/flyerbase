@@ -5,18 +5,23 @@
 # retry, on another replica, only when the request never reached one. The
 # retry host predicate and the retry limit are what Envoy Gateway sets by
 # default. A health check stands in for Kubernetes taking a dead pod out of
-# the Service's endpoints.
+# the Service's endpoints. :8093 is gRPC too, to two replicas of which one is
+# never there and no health check says so (dead.test.mjs).
 static_resources:
   listeners:
     - name: grpc
       address: {socket_address: {address: 127.0.0.1, port_value: 8091}}
-      filter_chains:
+      per_connection_buffer_limit_bytes: 1048576
+      filter_chains: &grpc
         - filters:
             - name: envoy.filters.network.http_connection_manager
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: grpc
                 codec_type: HTTP2
+                # Envoy Gateway's. Envoy keeps one stream's window of a request
+                # for a retry.
+                http2_protocol_options: {initial_stream_window_size: 65536, initial_connection_window_size: 1048576}
                 stream_idle_timeout: 0s
                 common_http_protocol_options: {idle_timeout: 300s}
                 route_config:
@@ -36,9 +41,39 @@ static_resources:
                                 - name: envoy.retry_host_predicates.previous_hosts
                                   typed_config:
                                     "@type": type.googleapis.com/envoy.extensions.retry.host.previous_hosts.v3.PreviousHostsPredicate
+                    - name: grpc-dead
+                      domains: ["127.0.0.1:8093"]
+                      routes:
+                        - match: {prefix: /google.firestore.v1.Firestore/}
+                          route: {cluster: grpc-dead, timeout: 0s, retry_policy: *retry}
                 http_filters:
+                  # traffic.yaml's responseOverride, as Envoy Gateway translates it.
+                  - name: envoy.filters.http.custom_response
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.custom_response.v3.CustomResponse
+                      custom_response_matcher:
+                        matcher_list:
+                          matchers:
+                            - predicate:
+                                single_predicate:
+                                  input:
+                                    name: grpc-message
+                                    typed_config:
+                                      "@type": type.googleapis.com/envoy.type.matcher.v3.HttpResponseHeaderMatchInput
+                                      header_name: grpc-message
+                                  value_match: {exact: exceeded request buffer limit while retrying upstream}
+                              on_match:
+                                action:
+                                  name: unavailable
+                                  typed_config:
+                                    "@type": type.googleapis.com/envoy.extensions.http.custom_response.local_response_policy.v3.LocalResponsePolicy
+                                    status_code: 503
                   - name: envoy.filters.http.router
                     typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+    - name: grpc-dead
+      address: {socket_address: {address: 127.0.0.1, port_value: 8093}}
+      per_connection_buffer_limit_bytes: 1048576
+      filter_chains: *grpc
     - name: web
       address: {socket_address: {address: 127.0.0.1, port_value: 8092}}
       filter_chains:
@@ -63,7 +98,7 @@ static_resources:
     - name: grpc
       type: STATIC
       lb_policy: ROUND_ROBIN
-      typed_extension_protocol_options:
+      typed_extension_protocol_options: &http2
         envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
           "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
           explicit_http_config: {http2_protocol_options: {}}
@@ -84,6 +119,16 @@ static_resources:
               - endpoint: {address: {socket_address: {address: 127.0.0.2, port_value: 8091}}}
               - endpoint: {address: {socket_address: {address: 127.0.0.3, port_value: 8091}}}
               - endpoint: {address: {socket_address: {address: 127.0.0.4, port_value: 8091}}}
+    - name: grpc-dead
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options: *http2
+      load_assignment:
+        cluster_name: grpc-dead
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: 127.0.0.2, port_value: 8091}}}
+              - endpoint: {address: {socket_address: {address: 127.0.0.5, port_value: 8091}}} # nobody
     - name: web
       type: STATIC
       lb_policy: ROUND_ROBIN
