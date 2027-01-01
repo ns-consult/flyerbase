@@ -16,6 +16,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -79,7 +80,7 @@ func TestAppSecrets(t *testing.T) {
 		}
 		return r.Status.Token
 	}
-	srv := httptest.NewServer((&Exporter{Mover: Mover{Client: c}}).handler())
+	srv := httptest.NewServer((&Exporter{Mover: Mover{Client: c}, Kube: kubernetes.NewForConfigOrDie(cfg)}).handler())
 	defer srv.Close()
 	const value = "sk_live_hunter2"
 	do := func(tok, method, path, body string, want int) string {
@@ -125,6 +126,17 @@ func TestAppSecrets(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "fb-shop-prod", Name: "pay"}, &fn); err != nil || fn.Annotations[functions.SecretsAnnotation] == "" {
 		t.Errorf("pay goes on without it: %v, %v", fn.Annotations, err)
 	}
+
+	// The right to secrets is none to the logs. envtest runs no pods, so there are none.
+	do(good, "GET", "shop-prod/logs", "", 403)
+	create(t, c, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "logs"}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{"flyerbase.dev"}, Resources: []string{"environments/logs"}, Verbs: []string{"get"}}}})
+	create(t, c, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "logs"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "logs"},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "default", Name: "reader"}}})
+	if got := do(reader, "GET", "shop-prod/logs", "", 200); got != `{"lines":[],"running":false}`+"\n" {
+		t.Error(got)
+	}
+	do(reader, "GET", "none/logs", "", 404)
+	do(reader, "GET", "own-prod/logs", "", 409)
 
 	do(good, "PUT", "none/secrets/A", "x", 404)
 	do(good, "PUT", "own-prod/secrets/A", "x", 409)

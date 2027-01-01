@@ -152,6 +152,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The Environment controller can keep the secrets of an app for a dashboard, which can set, list
   and delete them but never read a value. Off until `deploy/environments/secrets` is installed
   ([Secrets of an app](docs/projects.md#secrets-of-an-app)).
+- It can also give a dashboard the last lines that an app's functions wrote. Off until `deploy/environments/logs` is
+  installed ([Logs of an app's functions](docs/projects.md#logs-of-an-apps-functions)).
 - `flyerbase functions secrets` works in the folder of a hosted app too: `set` and `destroy` wait for a yes in the browser.
 - The Environment controller can run an app's `onCall` and `onRequest` functions in a sandbox, at `/functions/{name}` of
   its address. Off until it has an image for them (`-app-functions-image`,

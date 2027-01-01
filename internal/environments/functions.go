@@ -44,7 +44,9 @@ const (
 	appFunctionsPolicy = "flyerbase-app-functions"
 	// appFunctions names their Deployment, Service and ConfigMap. The front knows it.
 	appFunctions = "flyerbase-app-functions"
-	filesKey     = "files.json.gz"
+	// functionsContainer is the one that runs them.
+	functionsContainer = "functions"
+	filesKey           = "files.json.gz"
 )
 
 // checkFunctions refuses functions that can't run here, or not as walled in as
@@ -101,7 +103,7 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 		Containers: []corev1.Container{{
-			Name: "functions", Image: a.FunctionsImage,
+			Name: functionsContainer, Image: a.FunctionsImage,
 			Args:  []string{"dist/src/run-app-main.js", "/functions/" + filesKey},
 			Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}},
 			Env:   list,

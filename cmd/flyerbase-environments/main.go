@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -146,7 +147,12 @@ func main() {
 		}
 	}
 	if *exportAddr != "" {
-		if err := mgr.Add(&environments.Exporter{Mover: environments.Mover{Client: mgr.GetClient(), NATSURL: *natsURL}, Addr: *exportAddr}); err != nil {
+		kube, err := kubernetes.NewForConfig(mgr.GetConfig())
+		if err != nil {
+			log.Error(err, "export")
+			os.Exit(1)
+		}
+		if err := mgr.Add(&environments.Exporter{Mover: environments.Mover{Client: mgr.GetClient(), NATSURL: *natsURL}, Addr: *exportAddr, Kube: kube}); err != nil {
 			log.Error(err, "export")
 			os.Exit(1)
 		}

@@ -309,6 +309,14 @@ component `deploy/environments/secrets` beside `deploy/environments/export`, and
 Nothing reads a value back. An app has at most 50, of 64 KiB each and 512 KiB together. They are in
 the Secret `app-secrets` of its namespace. The file of an export has only their names.
 
+### Logs of an app's functions
+
+With the component `deploy/environments/logs` beside those two, and the ClusterRole `flyerbase-logs` for your service,
+`GET /v1/environments/shop-prod/logs` gives the last 300 lines that the app's functions wrote, oldest first:
+`{"running", "lines": [{"time", "severity", "text"}]}`. It also says when they stopped by themselves, for example because
+they took too much memory. The lines go with the pod, so an app that sleeps has none. Where a secret's value is
+in a line, its name is shown instead. That helps against a slip, not against code that wants to give the value away.
+
 ## Take an app elsewhere
 
 An app [without Helm](#apps-without-helm) can leave the cluster in one file, and run on from it
