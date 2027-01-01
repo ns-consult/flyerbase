@@ -157,6 +157,23 @@ type EnvironmentApp struct {
 	// +kubebuilder:validation:MaxLength=100000
 	// +optional
 	Indexes string `json:"indexes,omitempty"`
+
+	// Functions are its onCall and onRequest functions. They run in a sandbox of
+	// their own and are served at /functions/{name} of the app's address.
+	// +optional
+	Functions *EnvironmentFunctions `json:"functions,omitempty"`
+}
+
+// EnvironmentFunctions is the code of an app's functions.
+type EnvironmentFunctions struct {
+	// Files are the files of its folder, as Firebase's functions have one: a JSON
+	// object of their texts by name, packed with gzip. index.js, or what
+	// package.json names, exports the functions. They find firebase-functions and
+	// firebase-admin without having them, and get the variables in .env and
+	// .env.{environment}, and every secret of the app.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=700000
+	Files []byte `json:"files"`
 }
 
 // EnvironmentUsage is what an environment used in a calendar month.

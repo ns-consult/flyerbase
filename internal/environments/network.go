@@ -10,6 +10,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
@@ -93,6 +94,23 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 		IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: n.NotInternet},
 	}}}
 	egress := []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
+	// An app's functions are code of people whom the operator doesn't know. They
+	// reach the two services of their own app that check every caller, and web
+	// servers: no mail, and no name server but the cluster's, whose addresses are
+	// among those that aren't the internet.
+	resolver, web := networkingv1.NetworkPolicyEgressRule{Ports: resolve.Ports}, networkingv1.NetworkPolicyEgressRule{To: internet.To}
+	for _, cidr := range n.NotInternet {
+		resolver.To = append(resolver.To, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+	}
+	for _, port := range []int32{80, 443} {
+		web.Ports = append(web.Ports, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(port))})
+	}
+	own := networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key: "app.kubernetes.io/name", Operator: metav1.LabelSelectorOpIn, Values: []string{"flyerbase-auth", "flyerbase-data"},
+		}}}}},
+		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(8080))}},
+	}
 	var metadata []networkingv1.NetworkPolicyEgressRule
 	for _, a := range n.MetadataServer {
 		port := intstr.FromInt32(int32(a.Port()))
@@ -114,6 +132,11 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 			PolicyTypes: egress,
 			Egress: []networkingv1.NetworkPolicyEgressRule{resolve, internet,
 				{To: []networkingv1.NetworkPolicyPeer{sameNamespace, inNamespaces(n.FunctionsTo)}}},
+		},
+		appFunctionsPolicy: {
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{AppFunctionsLabel: "true"}},
+			PolicyTypes: egress,
+			Egress:      []networkingv1.NetworkPolicyEgressRule{resolver, web, own},
 		},
 		// Runs of jobs are user code that calls what a function calls.
 		"flyerbase-jobs": {

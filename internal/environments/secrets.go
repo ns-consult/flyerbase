@@ -112,12 +112,18 @@ func (e *Exporter) secrets(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
+		if err := restartFunctions(r.Context(), s.Client, s.Namespace); err != nil {
+			return err
+		}
 		slog.InfoContext(r.Context(), "secret set", "environment", r.PathValue("name"), "secret", name, "changed", done.Saved, "restarted", len(done.Restarted))
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
 	handle(http.MethodDelete, "/{secret}", "delete", func(w http.ResponseWriter, r *http.Request, s *fnsecrets.Store) error {
 		if err := s.Delete(r.Context(), r.PathValue("secret")); err != nil {
+			return err
+		}
+		if err := restartFunctions(r.Context(), s.Client, s.Namespace); err != nil {
 			return err
 		}
 		slog.InfoContext(r.Context(), "secret deleted", "environment", r.PathValue("name"), "secret", r.PathValue("secret"))

@@ -71,6 +71,25 @@ spec:
                   values that the cluster's operator set for all of them. Without it,
                   somebody installs the chart: flyerbase projects create, or Argo CD.
                 properties:
+                  functions:
+                    description: |-
+                      Functions are its onCall and onRequest functions. They run in a sandbox of
+                      their own and are served at /functions/{name} of the app's address.
+                    properties:
+                      files:
+                        description: |-
+                          Files are the files of its folder, as Firebase's functions have one: a JSON
+                          object of their texts by name, packed with gzip. index.js, or what
+                          package.json names, exports the functions. They find firebase-functions and
+                          firebase-admin without having them, and get the variables in .env and
+                          .env.{environment}, and every secret of the app.
+                        format: byte
+                        maxLength: 700000
+                        minLength: 1
+                        type: string
+                    required:
+                    - files
+                    type: object
                   indexes:
                     description: |-
                       Indexes is a firestore.indexes.json document: the composite indexes that

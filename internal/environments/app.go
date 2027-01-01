@@ -80,6 +80,11 @@ type Apps struct {
 	// {project}, {env} and {label}, the environment's name at the front,
 	// stand for the environment's own.
 	Values string
+	// FunctionsImage runs the functions in spec.app. Empty refuses an app that
+	// has some.
+	FunctionsImage string
+	// FunctionRuntime is the RuntimeClass that they run in.
+	FunctionRuntime string
 
 	chart   *chartv2.Chart
 	minimal map[string]any
@@ -171,6 +176,9 @@ func (a *Apps) install(ctx context.Context, env *v1alpha1.Environment) error {
 	if err := checkIndexes(env.Spec.App.Indexes); err != nil {
 		return notReady{"InvalidIndexes", err.Error()}
 	}
+	if err := a.checkFunctions(ctx, env); err != nil {
+		return err
+	}
 	objects, err := a.render(env)
 	if err != nil {
 		return err
@@ -253,6 +261,14 @@ func (a *Apps) render(env *v1alpha1.Environment) ([]*unstructured.Unstructured, 
 	rulesMap := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]any{"name": RulesConfigMap}, "data": stringMap(env.Spec.App.Rules)}}
 	out := []*unstructured.Unstructured{rulesMap}
+	if env.Spec.App.Functions != nil {
+		auth, _ := merged["auth"].(map[string]any)
+		fns, err := a.functions(env, auth)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fns...)
+	}
 	for _, file := range slices.Sorted(maps.Keys(files)) {
 		if strings.HasSuffix(file, "NOTES.txt") {
 			continue

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
 )
 
 // A file holds a whole environment, to start it on another cluster. It is a tar
@@ -36,6 +38,11 @@ type App struct {
 	// Rules and Types are the environment's spec.app.
 	Rules map[string]string `json:"rules"`
 	Types map[string]string `json:"types,omitempty"`
+	// Indexes and Functions are too. A file from before they were kept has none.
+	Indexes   string                         `json:"indexes,omitempty"`
+	Functions *v1alpha1.EnvironmentFunctions `json:"functions,omitempty"`
+	// Secrets are the names of those that its functions had. Their values stay.
+	Secrets []string `json:"secrets,omitempty"`
 	// SigningKey signs its tokens. Whoever has it can be anybody there.
 	SigningKey []byte `json:"signingKey"`
 }

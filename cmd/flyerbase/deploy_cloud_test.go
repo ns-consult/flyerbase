@@ -62,7 +62,7 @@ func TestDeployToTheHostedFlyerbase(t *testing.T) {
 	if err != nil || !strings.Contains(out, "on beta: https://x--beta.example") || !strings.Contains(out, "app/new/b.js") {
 		t.Fatalf("%q, %v", out, err)
 	}
-	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "app/js/a.js", "app/old.js", "base", "rules/types.json"}) || sent["base"] != "v1" || sent["app/index.html"] != "mine" {
+	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"app/index.html", "app/js/a.js", "app/old.js", "base", "parts", "rules/types.json"}) || sent["base"] != "v1" || sent["app/index.html"] != "mine" {
 		t.Fatalf("sent %q", sent)
 	}
 	if read("app/new/b.js") != "b" || read("app/old.js") != "" || read(".flyerbase/base") != "v2\n" {

@@ -19,25 +19,23 @@ traffic that we pay for.
 
 ## Decision
 
-1. **The command bundles, and nothing is built here.** `flyerbase deploy` makes one
-   JavaScript file of `functions/` on the owner's computer, with the packages that it uses.
-   We run no install scripts and need no registry for each app. A package with a native part
-   doesn't work.
-   - The sources go online too, since other tools and a download need them. The server merges
-     those, and never a bundle.
-   - A bundle says which sources it was made from, by their hash. If a merge brought in others'
-     changes, the server refuses the functions, and the command pulls, bundles again and resends.
-   - Sources and bundle are in the same commit as pages and rules, so a release or an undo moves
-     all of them together.
-2. **One image of ours runs it**, with the kit that already
+1. **Nothing is built or installed here.** What goes online is the files of `functions/` as they are, with
+   `app/` and `rules/`, and they are merged, released and undone together. Plain JavaScript or
+   TypeScript that needs only Node, `firebase-functions` and `firebase-admin` works from any tool.
+   - For npm packages `flyerbase deploy` adds one more file, `functions/npm-packages.json`, with the files of
+     the packages that the code imports, as they are in `node_modules` on the owner's computer. So we run no
+     install scripts, and need no registry or image for each app. A package with a native part doesn't work.
+   - Together they have at most 512 KiB when packed. The SDKs of Stripe and OpenAI with Zod take 300.
+2. **One pod runs all functions of an app**, from one image of ours with the kit that already
    [runs Firebase's functions unchanged](../../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is).
-   Each export is a `Function` in the app's own namespace, which the Environment controller
-   makes from `spec.app`. The dashboard still has no rights in that namespace.
+   The Environment controller makes it in the app's namespace from `spec.app.functions`. It sleeps and wakes with the
+   app's services, and the front serves it at `/functions/{name}`. At first these are `onCall` and `onRequest` functions.
+   One that writes to the database does it with its caller's token, so the app's rules decide.
 3. **Always in gVisor**, on the sandbox nodes that the cluster already has for checks of
    the shared board. Those nodes run none of our services. Without the sandbox a function
-   doesn't start. The network policies of
-   [ADR-0022](0022-shared-cluster-isolation.md) let it reach its own environment and the internet,
-   and not other apps, the cluster's API, the shared Postgres server or the cloud's metadata.
+   doesn't start. A network policy of its own lets the pod reach web servers on the internet, and the two services of its own
+   app that check every caller. It doesn't reach other apps, the cluster's API, the shared Postgres server, NATS,
+   the cloud's metadata or a mail server. It has no service account token.
 4. **Secrets** are a Kubernetes Secret in the app's namespace, and another in its beta's. Only a
    signed-in person of the team sets or deletes one, in the dashboard or with the command
    after a sign-in in the browser. An app's key, which is in prompts and folders, can list names. Nobody
@@ -46,10 +44,11 @@ traffic that we pay for.
      caller the same way. It takes a value, deletes, and lists names. The caller names the
      Environment, and the Secret's name is fixed.
    - Secrets are in no version. Before a release, its page says which ones beta has and the app lacks.
-5. **`.env` and `.env.beta`** in `functions/` are the variables of the app and of its beta.
-6. **Caps** for each app, all in our configuration: 10 functions, 256 MiB and half a CPU for
-   each instance, 2 instances, 60 seconds for a request, and the hours that it may be awake in
-   a month. Mail ports are closed. An operator can pause an app.
+5. **`.env` and `.env.beta`** in `functions/` are the variables of the app and of its beta. They go online
+   with the sources, so every tool with a key reads them: `flyerbase deploy` refuses a value that looks like
+   a key, and says to make it a secret.
+6. **Caps** for each app: one pod with 256 MiB and half a CPU, 60 seconds for a request, and
+   the hours that the app may be awake in a month. An operator can pause an app.
 
 ## Alternatives considered
 
@@ -57,6 +56,10 @@ traffic that we pay for.
   ours adds the key. No code of strangers runs, and for a plain call to one API it is enough.
   But a page could then spend the key as it likes, since nothing of the owner's stands
   between the visitor and the call. It can still come later for the simplest cases.
+- **A Knative service for each function**, as self-hosted ones have. Each would start on its own, several seconds in
+  gVisor, and take its own memory. They are all the same person's code, so a wall between them protects nobody.
+- **One bundled file** made by the command. Merges would leave it behind its sources, and tools without the
+  command couldn't change a function.
 - **Builds in the cluster**, as for [self-hosted code](0008-functions-from-source.md). Minutes for
   each deploy, a registry that grows, and install scripts that are strangers' code too.
 - **Isolates in one process** (workerd). Cheaper for each app, and a start in milliseconds.
@@ -73,14 +76,35 @@ traffic that we pay for.
   a month at the $0.02 to $0.03 an hour that price lists of 2026 show for a `t2d-standard-2`.
 - Traffic out of the cluster has no cap in Kubernetes. Before strangers get functions, it has to
   go through something that counts it, or one app can make a bill.
-- An app that sleeps runs no schedules, so those stay off until an app can wake for them.
+- No triggers on documents, files or schedules yet. They need the dispatcher in each app, and a way to wake for a schedule.
+- A function that never gives the processor back is restarted after a minute, and the app's other functions with it.
+
+## What attacks found
+
+Two apps on a throwaway k3s cluster in one virtual machine, with gVisor (2027-01-01). Each target was also tried from an
+ordinary pod, which reached it, except those in the other app's namespace, whose own callers reach them.
+
+| From a function | Result |
+|---|---|
+| The other app's services and functions, the shared Postgres server and NATS, the front, the cluster's API, the node's kubelet, link-local addresses such as the cloud's metadata server has, a mail server | no connection |
+| The sign-in of one app at the other's function | 401 |
+| Fill `/tmp` | it wrote 1 GiB in under a second before its limit counted. Now `/tmp` is in memory and ends at 64 MiB |
+| Use up memory, or start processes without end | the pod is stopped at its 256 MiB and starts again. Callers got an empty 200 after 65 seconds, and now get a 504 |
+| A loop without end, 400 calls that are never answered | half a CPU at most; too many calls get a 429 |
+| Print without end | 1.1 GB of logs in 13 seconds, then the pod is stopped |
+
+During the last four the other app's function was called twice a second. It always answered, in under 25 ms.
+
+With the packages of Stripe, OpenAI and Zod a new pod answers after 4 to 5 seconds on a machine that is ready, and so does
+an app that slept. It uses 78 MB, gVisor included, and reserves 128 MiB and a twentieth of a CPU.
 
 ## Before it goes live
 
-On a throwaway cluster, with two apps of different teams: reach the other app, its secrets, the
-shared services, the cloud's metadata and the cluster's API from a function; fill memory, disk and
-processes; call without end. Then measure the start of a function, with a machine ready and without,
-and what an app with functions reserves. Nick decides with those results.
+- A cap on the traffic out of a function, and its logs kept out of the cloud's logging, which bills for them.
+- The same attacks on the real cluster, whose network policies and metadata server are other ones, from apps of our own.
+- How long the first call waits when the sandbox nodes are at zero.
+
+Nick decides whether it goes live.
 
 ## Reopen condition
 

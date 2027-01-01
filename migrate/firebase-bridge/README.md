@@ -1075,6 +1075,13 @@ Realtime Database, the program names each and writes nothing. `--leave-out` goes
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.
 
+### All functions of an app in one program
+
+`run-app-main.js` serves all `onCall` and `onRequest` functions of an app at once, each at `/{name}`. The Environment
+controller uses it for the [functions of an app](../../docs/projects.md#functions-of-an-app). Its one argument is
+the packed folder: a JSON object of the files' texts by name, in gzip. Functions with another trigger aren't served,
+and the log says so at the start.
+
 ## Reverse bridge
 
 When a slice's writes flip to Flyerbase, the reverse bridge writes each of

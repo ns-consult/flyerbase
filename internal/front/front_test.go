@@ -60,6 +60,10 @@ func newCluster(t *testing.T, limits Limits, envs ...client.Object) *cluster {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
 		}
+		if r.URL.Path == "/hang" {
+			<-r.Context().Done()
+			return
+		}
 		if r.URL.Path == "/big" {
 			_, _ = w.Write(make([]byte, 1000))
 			return
@@ -164,6 +168,30 @@ func TestRoutes(t *testing.T) {
 	_, body := c.request(t, "GET", "shop.apps.test", "/", nil, "X-Forwarded-For", "9.9.9.9, 1.2.3.4", "X-Jwt-Payload", "forged")
 	if !strings.Contains(body, `host=shop.apps.test for=[9.9.9.9, 1.2.3.4] payload=""`) {
 		t.Errorf("forwarded %s", body)
+	}
+}
+
+// Only an app that has functions has them at /functions/.
+func TestFunctionRoutes(t *testing.T) {
+	env := environment("shop", "prod")
+	env.Spec.App = &v1alpha1.EnvironmentApp{Functions: &v1alpha1.EnvironmentFunctions{Files: []byte("x")}}
+	c := newCluster(t, DefaultLimits(), env, environment("plain", "prod"))
+	c.noRule.Store(true) // they don't ask the rules
+	for _, tt := range []struct{ host, path, want string }{
+		{"shop.apps.test", "/functions/pay/a%2Fb?x=1", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay/a%2Fb?x=1 "},
+		{"shop.apps.test", "/functions/pay", "flyerbase-app-functions.fb-shop-prod.svc.cluster.local.:8080 /pay "},
+		{"shop.apps.test", "/functions", "flyerbase-hosting.fb-shop-prod.svc.cluster.local.:8080 /functions "},
+		{"plain.apps.test", "/functions/pay", "flyerbase-hosting.fb-plain-prod.svc.cluster.local.:8080 /functions/pay "},
+	} {
+		if status, body := c.request(t, "GET", tt.host, tt.path, nil); status != 200 || !strings.HasPrefix(body, tt.want) {
+			t.Errorf("%s%s: %d %s, want %s", tt.host, tt.path, status, body, tt.want)
+		}
+	}
+	// One that stopped without a word, as when it used too much memory.
+	defer func(d time.Duration) { functionsTimeout = d }(functionsTimeout)
+	functionsTimeout = 50 * time.Millisecond
+	if status, _ := c.request(t, "GET", "shop.apps.test", "/functions/hang", nil); status != 504 {
+		t.Errorf("no answer from a function: %d, want 504", status)
 	}
 }
 
