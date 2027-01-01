@@ -3,10 +3,14 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"strconv"
 	"time"
 
 	"github.com/cedar-policy/cedar-go/types"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // ErrBadInput wraps errors in request data that does not fit the schema.
@@ -137,10 +141,11 @@ const FittedAttr = "__fitted__"
 // fitted is attrs without the values that don't fit shape, if it has
 // FittedAttr. __keys__ then has the names of them all, so that the policies can
 // tell a value that is left out from one that isn't there.
-func fitted(shape resolved.RecordType, attrs map[string]any) map[string]any {
+func fittedTyped(shape resolved.RecordType, attrs map[string]any, typs map[string]string) map[string]any {
 	if _, ok := shape[FittedAttr]; !ok {
 		return attrs
 	}
+	attrs = rewriteTextKinds(shape, attrs, typs, nil)
 	out := make(map[string]any, len(attrs)+1)
 	keys := make([]any, 0, len(attrs))
 	for name, v := range attrs {
@@ -178,6 +183,54 @@ func fittedValue(t resolved.IsType, v any) (any, bool) {
 		}
 	}
 	return out, true
+}
+
+// rewriteTextKinds is attrs with a timestamp, bytes or a reference, where the
+// schema takes a text, as a text that equals no document's text. A field the
+// schema takes as a datetime keeps its RFC 3339 text.
+func rewriteTextKinds(shape resolved.RecordType, attrs map[string]any, typs map[string]string, prefix []string) map[string]any {
+	if len(typs) == 0 || attrs == nil {
+		return attrs
+	}
+	out := maps.Clone(attrs)
+	for name, attr := range shape {
+		if string(name) == FittedAttr || string(name) == "__keys__" || string(name) == "__sizes__" || string(name) == "__distinct__" || string(name) == "__next__" {
+			continue
+		}
+		v, ok := out[string(name)]
+		if !ok || v == nil {
+			continue
+		}
+		out[string(name)] = rewriteTextKind(attr.Type, v, typs, append(append([]string{}, prefix...), string(name)))
+	}
+	return out
+}
+
+func rewriteTextKind(t resolved.IsType, v any, typs map[string]string, path []string) any {
+	kind := typs[query.FormatTypePath(path)]
+	switch t := t.(type) {
+	case resolved.StringType:
+		if s, ok := v.(string); ok && (kind == "timestamp" || kind == "bytes" || kind == "reference") {
+			return "\x00" + kind + ":" + s
+		}
+	case resolved.SetType:
+		list, ok := v.([]any)
+		if !ok {
+			return v
+		}
+		out := make([]any, len(list))
+		for i, e := range list {
+			out[i] = rewriteTextKind(t.Element, e, typs, append(append([]string{}, path...), strconv.Itoa(i)))
+		}
+		return out
+	case resolved.RecordType:
+		m, ok := v.(map[string]any)
+		if !ok || isNumber(t) || isParts(t) {
+			return v
+		}
+		return rewriteTextKinds(t, m, typs, path)
+	}
+	return v
 }
 
 // toUID accepts "id", {"type": T, "id": "id"} or {"id": "id"}.

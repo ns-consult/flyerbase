@@ -303,6 +303,9 @@ func (t *translator) comparePick(x, y *val, op string) *val {
 	}
 	if op == "==" || op == "!=" {
 		if t.pickDepth > 0 {
+			if ox, oy := t.operandOf(x), t.operandOf(y); ox != nil && oy != nil {
+				return t.equal(ox, oy, op, nil)
+			}
 			if v := t.compareEncoded(x, y, op); v != nil {
 				return v
 			}
