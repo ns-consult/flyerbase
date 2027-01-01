@@ -56,16 +56,19 @@ func (e *Exporter) handler() http.Handler {
 	mux.HandleFunc("GET /v1/environments/{name}/export", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if ok, err := e.allowed(r.Context(), token, "get", "export", name); err != nil {
-			slog.ErrorContext(r.Context(), "export", "environment", name, "err", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		} else if !ok {
-			http.Error(w, "this takes the right to get environments/export", http.StatusForbidden)
-			return
+		with := r.URL.Query()["with"]
+		for _, env := range append([]string{name}, with...) {
+			if ok, err := e.allowed(r.Context(), token, "get", "export", env); err != nil {
+				slog.ErrorContext(r.Context(), "export", "environment", env, "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			} else if !ok {
+				http.Error(w, "this takes the right to get environments/export", http.StatusForbidden)
+				return
+			}
 		}
 		out := &started{ResponseWriter: w}
-		err := e.Export(r.Context(), name, out)
+		err := e.Export(r.Context(), name, out, with...)
 		switch {
 		case err == nil:
 			slog.InfoContext(r.Context(), "exported", "environment", name)

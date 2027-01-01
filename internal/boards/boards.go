@@ -10,6 +10,7 @@
 package boards
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -353,11 +354,18 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST "+at+"/land", s.serve(s.land))
 	mux.HandleFunc("GET "+at+"/bundle", s.serve(func(w http.ResponseWriter, r *http.Request, project string, _ *board) (any, error) {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		ok, err := s.Repos.Bundle(r.Context(), project, w)
-		if err == nil && !ok {
-			err = refusal{http.StatusNotFound, "the project has no code yet"}
+		var out bytes.Buffer
+		ok, err := s.Repos.Bundle(r.Context(), project, &out)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		if !ok {
+			return nil, refusal{http.StatusNotFound, "the project has no code yet"}
+		}
+		// Whoever puts it in an archive needs its size first.
+		w.Header().Set("Content-Length", strconv.Itoa(out.Len()))
+		_, _ = out.WriteTo(w)
+		return nil, nil
 	}))
 	mux.HandleFunc("DELETE "+at, s.serve(func(w http.ResponseWriter, _ *http.Request, project string, _ *board) (any, error) {
 		if err := s.Repos.Remove(project); err != nil {

@@ -55,44 +55,79 @@ func (m *Mover) connect(ctx context.Context, ns string) (jetstream.JetStream, fu
 	return js, nc.Close, err
 }
 
-// Export writes the environment to w, as it runs.
-func (m *Mover) Export(ctx context.Context, env string, w io.Writer) error {
+// Export writes the environment to w, as it runs, and with it others of its project.
+func (m *Mover) Export(ctx context.Context, env string, w io.Writer, with ...string) error {
+	var parts []statebackup.Part
+	for _, name := range append([]string{env}, with...) {
+		p, done, err := m.part(ctx, name)
+		if err != nil {
+			return err
+		}
+		defer done()
+		parts = append(parts, p)
+	}
+	return statebackup.WriteFile(ctx, w, parts[0], parts[1:]...)
+}
+
+func (m *Mover) part(ctx context.Context, env string) (out statebackup.Part, done func(), err error) {
 	var e v1alpha1.Environment
 	if err := m.Get(ctx, client.ObjectKey{Name: env}, &e); err != nil {
-		return err
+		return out, nil, err
 	}
 	if e.Spec.App == nil {
-		return ErrNoApp
+		return out, nil, ErrNoApp
 	}
 	if e.Status.Namespace == "" {
-		return fmt.Errorf("environment %s isn't ready", env)
+		return out, nil, fmt.Errorf("environment %s isn't ready", env)
 	}
 	var p v1alpha1.Project
 	if err := m.Get(ctx, client.ObjectKey{Name: e.Spec.Project}, &p); err != nil {
-		return err
+		return out, nil, err
 	}
 	var key corev1.Secret
 	if err := m.Get(ctx, client.ObjectKey{Namespace: e.Status.Namespace, Name: SigningKeySecret}, &key); err != nil {
-		return err
+		return out, nil, err
 	}
 	store := fnsecrets.Store{Client: m.Client, Namespace: e.Status.Namespace, Codebase: AppCodebase}
 	secrets, err := store.Read(ctx)
 	if err != nil && !apierrors.IsForbidden(err) { // without deploy/environments/secrets there are none
-		return err
+		return out, nil, err
 	}
 	js, done, err := m.connect(ctx, e.Status.Namespace)
 	if err != nil {
-		return err
+		return out, nil, err
 	}
-	defer done()
-	return statebackup.WriteFile(ctx, js, statebackup.App{Project: e.Spec.Project, Env: e.Spec.Environment, Name: p.Spec.DisplayName,
+	return statebackup.Part{JS: js, App: statebackup.App{Project: e.Spec.Project, Env: e.Spec.Environment, Name: p.Spec.DisplayName,
 		Rules: e.Spec.App.Rules, Types: e.Spec.App.Types, Indexes: e.Spec.App.Indexes, Functions: e.Spec.App.Functions,
-		Secrets: slices.Sorted(maps.Keys(secrets.Data)), SigningKey: key.Data["key.pem"]}, w)
+		Secrets: slices.Sorted(maps.Keys(secrets.Data)), SigningKey: key.Data["key.pem"]}}, done, nil
 }
 
-// Import makes the environment that f holds, with its data, and starts it. Run again
+// errRuns means that an environment with an app is there already.
+var errRuns = errors.New("runs here already: delete it first, or import on another cluster")
+
+// Import makes the environments that f holds, with their data, and starts them. Run again
 // after a failure, it goes on.
 func (m *Mover) Import(ctx context.Context, f *statebackup.File) (*v1alpha1.Environment, error) {
+	for _, w := range f.With {
+		e, err := m.start(ctx, w)
+		if errors.Is(err, errRuns) {
+			// Ours from the run before, if it signs with the same key.
+			var key corev1.Secret
+			if err := m.Get(ctx, client.ObjectKey{Namespace: e.Status.Namespace, Name: SigningKeySecret}, &key); err != nil {
+				return nil, err
+			}
+			if bytes.Equal(key.Data["key.pem"], w.App.SigningKey) {
+				continue
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return m.start(ctx, f)
+}
+
+func (m *Mover) start(ctx context.Context, f *statebackup.File) (*v1alpha1.Environment, error) {
 	app := f.App
 	if err := checkRules(app.Rules); err != nil {
 		return nil, err
@@ -115,7 +150,7 @@ func (m *Mover) Import(ctx context.Context, f *statebackup.File) (*v1alpha1.Envi
 		return nil, err
 	}
 	if env.Spec.App != nil {
-		return nil, fmt.Errorf("%s runs here already: delete it first, or import on another cluster", name)
+		return env, fmt.Errorf("%s %w", name, errRuns)
 	}
 	ns := env.Status.Namespace
 	js, done, err := m.connect(ctx, ns)

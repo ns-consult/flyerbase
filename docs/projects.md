@@ -337,10 +337,12 @@ flyerbase projects import shop.tar          # with the kubeconfig of the other c
 ```
 
 The file has the rules, the types, the page, all documents with their history, the accounts and
-the key that signs people in. **Keep it like a password.** It doesn't have:
+the key that signs people in. **Keep it like a password.** A project's [board](#a-board-for-each-project) is in
+it too, in the same way. It doesn't have:
 
 - Uploaded files in a bucket, functions, and what an archive already moved out of the event log.
 - Passwords, which are in Keycloak. People who sign in by an email link or with Google need none.
+- The project's other environments, such as a beta with its own data.
 - Settings in the operator's `values.yaml`, such as who sends the mails and
   who may sign up. Those are the other cluster's.
 
@@ -360,6 +362,16 @@ curl -fH "Authorization: Bearer $TOKEN" -o shop.tar \
 `$TOKEN` is the program's service account token for the audience `flyerbase-export`, and the
 account needs the ClusterRole `flyerbase-export`. That is the right to read everything in every
 app, so check in the program who may have which file.
+
+With `?with=shop-board` the board comes along. The project's code is a file of `flyerbase-boards`
+(`GET /boards/shop/bundle`), which the program puts in front: write a tar entry `code.bundle`, no end of the
+archive, and then the export as it comes. `flyerbase projects import` makes a folder of it, a Git repository with every
+change and the branches `main` and `beta`. Without a cluster, the code comes out like this:
+
+```sh
+tar xf shop.tar code.bundle
+git clone code.bundle shop
+```
 
 ## Create
 

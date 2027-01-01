@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -15,21 +16,34 @@ import (
 	"k8s.io/client-go/transport/spdy"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/environments"
 	"github.com/ns-consult/flyerbase/internal/statebackup"
 )
 
-// export writes an environment to a file that only its owner can read.
+// boardEnv is the environment beside an app that has its board (docs/projects.md).
+const boardEnv = "board"
+
+// export writes an environment, and the project's board, to a file that only its owner can read.
 func (p *projects) export(ctx context.Context, m *environments.Mover, project, env, to string) error {
 	if to == "" {
 		to = project + "-" + env + ".tar"
+	}
+	var with []string
+	var board v1alpha1.Environment
+	err := m.Get(ctx, client.ObjectKey{Name: project + "-" + boardEnv}, &board)
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if err == nil && env != boardEnv && board.Spec.App != nil {
+		with = append(with, board.Name)
 	}
 	f, err := os.OpenFile(to+".part", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // the caller's own path
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(to + ".part") }()
-	if err := errors.Join(m.Export(ctx, project+"-"+env, f), f.Close()); err != nil {
+	if err := errors.Join(m.Export(ctx, project+"-"+env, f, with...), f.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(to+".part", to); err != nil {
@@ -39,7 +53,7 @@ func (p *projects) export(ctx context.Context, m *environments.Mover, project, e
 	return nil
 }
 
-func (p *projects) importFile(ctx context.Context, m *environments.Mover, from string) error {
+func (p *projects) importFile(ctx context.Context, m *environments.Mover, from, codeDir string) error {
 	f, err := os.Open(from) //nolint:gosec // the caller's own path
 	if err != nil {
 		return err
@@ -53,12 +67,60 @@ func (p *projects) importFile(ctx context.Context, m *environments.Mover, from s
 	if err != nil {
 		return err
 	}
+	if code := file.Code(); code != nil {
+		if codeDir == "" {
+			codeDir = file.App.Project
+		}
+		if _, err := os.Lstat(codeDir); err == nil {
+			_, _ = fmt.Fprintf(p.out, "%s is there already, so the code in the file stays there (-code DIR puts it elsewhere)\n", codeDir)
+		} else if err := unpackCode(ctx, code, codeDir); err != nil {
+			return fmt.Errorf("the code: %w", err)
+		} else {
+			_, _ = fmt.Fprintf(p.out, "the code is in %s, a Git repository with its history\n", codeDir)
+		}
+	}
 	env, err := m.Import(ctx, file)
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(p.out, "%s runs, with its data as of %s. At a new address people sign in once more\n", env.Name, file.App.Time.Format("2 January 2006 15:04 MST"))
 	return nil
+}
+
+// unpackCode makes a repository at dir from a bundle, with the bundle's branches.
+func unpackCode(ctx context.Context, bundle io.Reader, dir string) error {
+	tmp, err := os.CreateTemp("", "flyerbase-*.bundle")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = io.Copy(tmp, bundle)
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	git := func(args ...string) error {
+		out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput() //nolint:gosec // the caller's own path
+		if err != nil {
+			return fmt.Errorf("git %s: %w: %s", args[0], err, out)
+		}
+		return nil
+	}
+	// Into its place only once it is whole, so that a second try starts anew.
+	part := dir + ".part"
+	if err := os.RemoveAll(part); err != nil {
+		return err
+	}
+	if err := git("clone", "--quiet", "--branch", "main", "--", tmp.Name(), part); err != nil {
+		return err
+	}
+	// Its branches are the only copy now, so they can't stay those of a remote.
+	if err := git("-C", part, "fetch", "--quiet", "--update-head-ok", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+		return err
+	}
+	if err := git("-C", part, "remote", "remove", "origin"); err != nil {
+		return err
+	}
+	return os.Rename(part, dir)
 }
 
 // forwardNATS makes the cluster's NATS reachable from here until ctx ends.
