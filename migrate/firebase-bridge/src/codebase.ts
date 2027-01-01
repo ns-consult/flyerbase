@@ -2,11 +2,12 @@
 // of Flyerbase (docs/functions.md), with the options that the code gives them.
 // `firebase deploy` reads the same descriptions, __endpoint of each export.
 
+import { blocking } from "./run-blocking.js";
 import { callable } from "./run-callable.js";
 import { requestFunction } from "./run-request.js";
 import { endpointOf } from "./endpoint.js";
 import { noBucket } from "./firebase-config.js";
-import { firstUserEvent, runnable } from "./run-function.js";
+import { runnable, userEvents } from "./run-function.js";
 
 export interface CodebaseOptions {
   /** The image with the kit and the app, for all functions. Either this or source. */
@@ -134,7 +135,8 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
   const endpoint = settled(endpointOf(fn)) as Values;
   const isCall = callable(fn) !== undefined;
   const isRequest = requestFunction(fn) !== undefined;
-  if (!isCall && !isRequest) runnable(exported, fn); // throws if the kit can't run it
+  const hook = blocking(exported, fn);
+  if (!isCall && !isRequest && !hook) runnable(exported, fn); // throws if the kit can't run it
   const program = `dist/src/${isRequest ? "run-request-main" : "run-function-main"}.js`;
   const spec: Values = o.source
     ? {
@@ -189,6 +191,9 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
       if (!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(called)) throw new Error(`callers can't reach it as "${called}": that needs a letter at the start and at most 63 letters, digits, dashes and underscores`);
     }
     else note(`invoker: ${text(invoker)} has no counterpart, so only what runs in the cluster can call it`);
+  } else if (hook) {
+    note(`the Auth API has to call it: set hooks.${hook.hook} in its configuration to http://${name}.{namespace}.svc.cluster.local (docs/auth-api.md, "Blocking hooks")`);
+    if (!endpoint.minInstances) note("a sign-in waits for it, for 2 seconds at most, so keep one running with minInstances: 1");
   } else {
     trigger(spec, endpoint, o, note);
   }
@@ -204,7 +209,7 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
 
 const known = new Set([
   "platform", "availableMemoryMb", "cpu", "timeoutSeconds", "minInstances", "maxInstances", "concurrency", "serviceAccountEmail", "secretEnvironmentVariables",
-  "region", "vpc", "ingressSettings", "labels", "httpsTrigger", "callableTrigger", "eventTrigger", "scheduleTrigger", "taskQueueTrigger",
+  "region", "vpc", "ingressSettings", "labels", "httpsTrigger", "callableTrigger", "blockingTrigger", "eventTrigger", "scheduleTrigger", "taskQueueTrigger",
 ]);
 
 const text = (v: unknown): string => JSON.stringify(v);
@@ -243,8 +248,8 @@ function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note)
       const { topic } = filters;
       if (!/^[A-Za-z][A-Za-z0-9._~+%-]{2,254}$/.test(topic ?? "")) throw new Error(`the topic ${text(topic ?? "")}: a topic's name has 3 to 255 letters, digits and -_.~+%, a letter first`);
       spec.trigger = { topic: { name: topic } };
-    } else if (event.eventType.startsWith(firstUserEvent)) {
-      spec.trigger = { user: { events: [event.eventType.endsWith(".create") ? "created" : "deleted"] } };
+    } else if (Object.hasOwn(userEvents, event.eventType)) {
+      spec.trigger = { user: { events: [userEvents[event.eventType].on] } };
     } else {
       throw new Error(`no trigger is known for events of the type ${event.eventType}`);
     }

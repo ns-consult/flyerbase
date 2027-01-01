@@ -706,6 +706,8 @@ second the name that it exports the function under. The program listens on
 | `onSchedule` | `schedule.v1.fired` |
 | `onTaskDispatched` | `task.v1.dispatched` |
 | `onMessagePublished` | `topic.v1.published` |
+| `onUserCreated`, `onUserDeleted` | `auth.v1.userCreated`, `auth.v1.userDeleted` |
+| `beforeUserCreated`, `beforeUserSignedIn` | [hooks of the Auth API](#run-a-blocking-function) |
 | `onCall` | calls of the Firebase client SDK |
 
 These are the ones of `firebase-functions/v2`. Their like of the
@@ -793,7 +795,8 @@ Tested with versions 3.24, 4.9, 6.6 and 7.4 of `firebase-functions`.
 
 #### Functions of users
 
-`auth.user().onCreate` and `onDelete` run on a `Function` with a
+`auth.user().onCreate` and `onDelete`, and `onUserCreated` and `onUserDeleted` of
+`firebase-functions/v2/identity` (version 7), run on a `Function` with a
 [trigger on users](../../docs/functions.md#users).
 
 - `onCreate` gets a `UserRecord` with what Flyerbase knows: `uid`, `email`, `emailVerified`, `displayName`,
@@ -803,6 +806,42 @@ Tested with versions 3.24, 4.9, 6.6 and 7.4 of `firebase-functions`.
   the function needs more, such as the address for a last mail, keep that in a document.
 - People who sign in to Firebase's own Authentication start neither: they aren't new users here. So leave
   these functions on Firebase [until sign-in has moved](../../docs/migrating-from-firebase.md#move-functions-of-users).
+
+### Run a blocking function
+
+A function that decides who may sign up or sign in (`beforeUserCreated` and `beforeUserSignedIn` of
+`firebase-functions/v2/identity`, `auth.user().beforeCreate` and `beforeSignIn` in the 1st generation) runs as a
+[blocking hook](../../docs/auth-api.md#blocking-hooks) of the Auth API. Its `Function` has neither a trigger nor `http`, and the
+Auth API's configuration names it:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: vet-sign-up
+spec:
+  image: ghcr.io/acme/functions@sha256:...
+  args: ["dist/src/run-function-main.js", "/app", "vetSignUp"]
+  scaling: {minScale: 1}   # a sign-in waits 2 seconds at most
+```
+
+```json
+"hooks": {"beforeUserCreated": "http://vet-sign-up.shop.svc.cluster.local"}
+```
+
+- There is one hook of each kind for an environment.
+- An `HttpsError` refuses the sign-in with its message. Any other error refuses it too, and is in the log.
+- Of the answer `customClaims` (a list of texts called `roles` becomes the user's roles), `sessionClaims`, `displayName`,
+  `emailVerified: true` and `disabled` count. `photoURL` has no counterpart, which the log says.
+- The Auth API doesn't tell `ipAddress`, `userAgent` and `locale`. Reading one is an error, so a function that
+  checks them keeps everybody out instead of letting everybody in.
+- `additionalUserInfo.profile` and `credential.claims` have the [attributes](../../docs/auth-api.md#which-provider-somebody-came-through)
+  that the Auth API's configuration chooses. A function that asks for the provider's tokens (`idToken`, `accessToken`,
+  `refreshToken`) is refused, and so are `beforeEmailSent` and `beforeSmsSent`.
+- As long as people sign in to Firebase, its own function decides. Here `beforeUserCreated` also runs when somebody
+  first comes with their Firebase token, so add the hook when sign-in moves.
+- At the first call the log can have a line of `firebase-functions` about an invalid request. That is the kit, which
+  has it run `onInit`.
 
 ### Run it when a task is dispatched
 
@@ -1014,7 +1053,8 @@ stays. A webhook's sender needs the new host.
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
 | `onMessagePublished` | `trigger.topic`, with the topic's name. Its publishers [change](../../docs/migrating-from-firebase.md#move-a-pubsub-topic) |
-| `auth.user().onCreate`, `onDelete` | `trigger.user`, with `created` or `deleted` |
+| `auth.user().onCreate`, `onDelete`, `onUserCreated`, `onUserDeleted` | `trigger.user`, with `created` or `deleted` |
+| `beforeUserCreated`, `beforeUserSignedIn` | no trigger: the program says what to [set in the Auth API](#run-a-blocking-function) |
 | `retryConfig` of a task queue | `delivery.maxDeliver`, 3 without `maxAttempts` as on Firebase, and `delivery.backoff` |
 | `rateLimits` of a task queue | `delivery.maxInFlight` and `delivery.rateLimit`. The rate is for each replica of the dispatcher |
 
@@ -1028,8 +1068,8 @@ values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` funct
 there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
 
-If an export can't run on Flyerbase, such as one that blocks a sign-in
-(`beforeUserCreated`), the program names each and writes nothing. `--leave-out` goes on without them.
+If an export can't run on Flyerbase, such as one that hears of changes in the
+Realtime Database, the program names each and writes nothing. `--leave-out` goes on without them.
 
 `onRequest` functions run with a program of their own, `run-request-main.js`, which gives the
 function Express's request and response with `req.rawBody`, as Cloud Functions does.
