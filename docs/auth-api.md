@@ -736,7 +736,8 @@ itself, so there is no delay. Any workload may ask; it needs no role. The Auth
 API only knows its own tokens, so a Firebase ID token is never active here.
 
 It is a request for each check. Ask where it matters, such as before a payment,
-and verify by the JWKS elsewhere.
+and verify by the JWKS elsewhere. In Node.js the bridge kit has a
+[`verifyIdToken`](../migrate/firebase-bridge/README.md#check-who-calls-an-onrequest-function) for that.
 
 `POST /v1/token` takes:
 

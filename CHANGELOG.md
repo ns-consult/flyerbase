@@ -147,6 +147,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `onCall` functions in the bridge kit also take callers with an ID token of Firebase Authentication
   (`FLYERBASE_FIREBASE_PROJECT`), and check App Check tokens (`FLYERBASE_FIREBASE_APP_CHECK`), so
   `enforceAppCheck` works ([Call it from your app](migrate/firebase-bridge/README.md#call-it-from-your-app)).
+- `verifyIdToken` of the bridge kit takes the place of Firebase's in an `onRequest` function or a
+  server of your own, for Flyerbase's and Firebase's tokens
+  ([Check who calls](migrate/firebase-bridge/README.md#check-who-calls-an-onrequest-function)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).
