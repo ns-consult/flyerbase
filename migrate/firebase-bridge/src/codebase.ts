@@ -5,9 +5,9 @@
 import { blocking } from "./run-blocking.js";
 import { callable } from "./run-callable.js";
 import { requestFunction } from "./run-request.js";
-import { endpointOf } from "./endpoint.js";
+import { endpointOf, isMirroring } from "./endpoint.js";
 import { noBucket } from "./firebase-config.js";
-import { runnable, userEvents } from "./run-function.js";
+import { runnable, userEvents, withoutAuth } from "./run-function.js";
 
 export interface CodebaseOptions {
   /** The image with the kit and the app, for all functions. Either this or source. */
@@ -108,6 +108,11 @@ export function codebase(module: Values, o: CodebaseOptions): Codebase {
   }
   for (const [exported, fn] of [...all].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (o.leaveOut?.includes(exported)) continue;
+    if (isMirroring(fn)) {
+      const note = "stays on Firebase, since it copies from there to Flyerbase";
+      notes.set(note, [...(notes.get(note) ?? []), exported]);
+      continue;
+    }
     const name = functionName(exported);
     const other = names.get(name);
     if (!/^[a-z]([a-z0-9-]*[a-z0-9])?$/.test(name) || name.length > 63) {
@@ -228,7 +233,7 @@ const documentEvents: Record<string, string[] | undefined> = { created: ["create
 function trigger(spec: Values, endpoint: Values, o: CodebaseOptions, note: Note): void {
   const event = endpoint.eventTrigger as { eventType: string; eventFilters?: Record<string, string>; eventFilterPathPatterns?: Record<string, string>; retry?: boolean } | undefined;
   if (event) {
-    const kind = event.eventType.slice(event.eventType.lastIndexOf(".") + 1);
+    const kind = withoutAuth(event.eventType).slice(withoutAuth(event.eventType).lastIndexOf(".") + 1);
     const filters = { ...event.eventFilters, ...event.eventFilterPathPatterns };
     if (event.eventType.startsWith("google.cloud.firestore.")) {
       const events = documentEvents[kind];
