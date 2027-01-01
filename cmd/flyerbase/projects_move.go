@@ -140,7 +140,7 @@ var errNoPod = errors.New("no pod runs")
 // forwardRunning makes the port of a running pod with these labels reachable from here
 // until ctx ends. When the pod goes, another one takes its place at the same address.
 func forwardRunning(ctx context.Context, cfg *rest.Config, c client.Client, namespace string, labels client.MatchingLabels, port int) (uint16, error) {
-	start := func(local uint16) (uint16, <-chan error, error) {
+	start := func(local uint16) (uint16, <-chan struct{}, error) {
 		var pods corev1.PodList
 		if err := c.List(ctx, &pods, client.InNamespace(namespace), labels); err != nil {
 			return 0, nil, err
@@ -184,9 +184,9 @@ func forwardPod(ctx context.Context, cfg *rest.Config, namespace, pod string, po
 	return local, err
 }
 
-// forwardPodAt is forwardPod with a local port, or 0 for any. The channel gets a value once
+// forwardPodAt is forwardPod with a local port, or 0 for any. The channel closes once
 // the connection to the pod is lost.
-func forwardPodAt(ctx context.Context, cfg *rest.Config, namespace, pod string, at uint16, port int) (local uint16, ended <-chan error, err error) {
+func forwardPodAt(ctx context.Context, cfg *rest.Config, namespace, pod string, at uint16, port int) (local uint16, ended <-chan struct{}, err error) {
 	set, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return 0, nil, err
@@ -202,7 +202,11 @@ func forwardPodAt(ctx context.Context, cfg *rest.Config, namespace, pod string, 
 	if err != nil {
 		return 0, nil, err
 	}
-	go func() { failed <- fw.ForwardPorts() }()
+	lost := make(chan struct{})
+	go func() {
+		defer close(lost)
+		failed <- fw.ForwardPorts()
+	}()
 	select {
 	case <-ready:
 	case err := <-failed:
@@ -214,5 +218,5 @@ func forwardPodAt(ctx context.Context, cfg *rest.Config, namespace, pod string, 
 	if err != nil {
 		return 0, nil, err
 	}
-	return ports[0].Local, failed, nil
+	return ports[0].Local, lost, nil
 }
