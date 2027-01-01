@@ -8,7 +8,7 @@
 // transaction. Structural types only, so this file needs no Firebase SDK.
 
 import { createHash } from "node:crypto";
-import { Bytes, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
+import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
 import { RefPath, timestampString, toFlyerbase, vectorValues, type TimestampLike } from "./firestore.js";
 import { groupRecordPath, recordGroup, unnamedGroup, type GroupRecord } from "./groups.js";
 import {
@@ -172,7 +172,7 @@ export class FirestoreMirror {
       if (x instanceof Timestamp) return v ? v.timestamp(x.seconds, x.nanoseconds) : x.toDate();
       if (x instanceof GeoPoint) return v ? v.geoPoint(x.latitude, x.longitude) : { latitude: x.latitude, longitude: x.longitude };
       if (x instanceof Bytes) return Buffer.from(x.toUint8Array());
-      if (x instanceof RefPath) return this.fs.doc(x.path);
+      if (x instanceof RefPath || x instanceof DocumentReference) return this.fs.doc(x.path); // the second in what was read with the SDK
       if (Array.isArray(x)) return x.map(out);
       const vector = vectorValues(x);
       if (vector && v?.vector) return v.vector(vector as number[]);
