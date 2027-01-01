@@ -82,8 +82,8 @@ type app struct {
 
 	mu      sync.Mutex
 	touched time.Time
-	// rules is when the rules service last took a connection.
-	rules time.Time
+	// others is when the rules service and the Auth API last took a connection.
+	others time.Time
 }
 
 // DefaultEnv is the environment that has its project's name as its label.
@@ -278,7 +278,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name != "flyerbase-hosting" && name != "flyerbase-auth" && strip != functionsPath {
-		s.awaitRules(r.Context(), a, strings.Replace(t.host, name, "flyerbase-rules", 1), awake != nil && awake.Status == metav1.ConditionFalse)
+		s.awaitOthers(r.Context(), a, strings.TrimPrefix(t.host[:strings.LastIndex(t.host, ":")], name), awake != nil && awake.Status == metav1.ConditionFalse)
 	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, s.Limits.Body)
@@ -292,23 +292,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.proxy.ServeHTTP(&counted{ResponseWriter: w, app: a}, r.WithContext(ctx))
 }
 
-// awaitRules holds a request back while the environment's rules service starts: the
-// others ask it, and may be up before it. addr has the port of another service.
-func (s *Server) awaitRules(ctx context.Context, a *app, addr string, asleep bool) {
+// awaitOthers holds a request back while the environment's rules service and its Auth API
+// start: the other services ask the one, and get the keys that tokens are checked with from
+// the other. They may be up before those, and would refuse a good token. in is what follows a
+// service's name in its host.
+func (s *Server) awaitOthers(ctx context.Context, a *app, in string, asleep bool) {
 	a.mu.Lock()
-	recent := time.Since(a.rules) < 30*time.Second
+	recent := time.Since(a.others) < 30*time.Second
 	a.mu.Unlock()
 	if recent && !asleep {
 		return
 	}
-	host, _, _ := strings.Cut(addr, ":")
-	c, err := s.dialAwake(ctx, "tcp", host+":8181")
-	if err != nil {
-		return // the service that asks it says what is wrong
+	for _, other := range []string{"flyerbase-rules" + in + ":8181", "flyerbase-auth" + in + ":8080"} {
+		c, err := s.dialAwake(ctx, "tcp", other)
+		if err != nil {
+			return // the service that asks it says what is wrong
+		}
+		_ = c.Close()
 	}
-	_ = c.Close()
 	a.mu.Lock()
-	a.rules = time.Now()
+	a.others = time.Now()
 	a.mu.Unlock()
 }
 

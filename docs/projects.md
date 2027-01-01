@@ -394,7 +394,7 @@ Antigravity. Its `GUIDE.md` tells the agent how to work: it takes an item, build
 beta. You release it on the Release page, and can put an earlier release back there. `open` has to run meanwhile, at the
 same port: the agents' folders name it.
 
-The Data page beside Swarm shows [what is in the app](#see-and-change-an-apps-data) and in its beta.
+The Data and People pages beside Swarm show [what is in the app](#see-and-change-an-apps-data) and in its beta, and who has signed in.
 
 The code is in `shop/.git/flyerbase/`, and a remote named `flyerbase` leads to it. `git pull flyerbase main` in `shop` gets what is
 released, and `git fetch flyerbase` what is on beta. This is for one person at a time, on one computer: two people who open the same app
@@ -419,9 +419,13 @@ when { principal.roles.contains("admin") };
 - A change goes the same way as the app's own: it is in the entry's history, and functions see it. If somebody else changed
   the entry meanwhile, the page doesn't overwrite it.
 
-The page asks for data when you open or press something, and never by itself, so an open tab doesn't keep
+The People page lists the accounts of everybody who has signed in, with the [calls that manage
+users](auth-api.md#managing-users-from-a-server). You can block somebody, sign them out on every device, and delete their account.
+What they put into the app stays.
+
+Both pages ask when you open or press something, and never by themselves, so an open tab doesn't keep
 an app awake. A program that serves the console's pages puts the environment's token in the header
-`X-App-Token` of `/boards/{project}/appdata/{environment}/v1/...` at `flyerbase-boards`, and decides who may.
+`X-App-Token` of `/boards/{project}/appdata/{environment}/...` at `flyerbase-boards`, and decides who may.
 
 ## Create
 

@@ -122,6 +122,20 @@ function loadGoogle(slot) {
   }).catch(() => slot.replaceChildren(el("span", { class: "muted", text: "Google sign-in didn't load." })));
 }
 
+// askApp calls an environment of the project on show, at a place from config.project.data.
+// Whoever serves that says who may (internal/boards, data.go).
+async function askApp(at, method, path, body, headers) {
+  const r = await fetch(`${at}/${path}`, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body && JSON.stringify(body) })
+    .catch(() => { throw new Error("There is no answer. Look whether you are online, and try again."); });
+  const json = /json/.test(r.headers.get("Content-Type") || "");
+  const b = json ? await r.json().catch(() => ({})) : {};
+  if (r.ok && json) return b;
+  // Whoever serves this page shows a page of its own to somebody who isn't in any more.
+  const e = new Error(r.ok ? "You are signed out. Load this page again to sign in." : b.error_description || (typeof b.error === "string" ? b.error : b.error?.message) || `The app answered ${r.status}.`);
+  e.status = r.status;
+  throw e;
+}
+
 function ago(t) {
   const s = Math.round((Date.now() - new Date(t)) / 1000);
   if (s < 60) return "just now";
@@ -183,7 +197,7 @@ function linkHome() {
 // projectFrame puts the pages in a project that has other pages too, such as one of a
 // hosted service: its name in the header, its pages beside these, and of these only those
 // that say something there. project is {name, home, app, agents, hide, tabs: [{name, href, on}],
-// people: {uid: name}, releases, data, dataWhy}: release/project.js and data/data.js have the last ones.
+// people: {uid: name}, releases, data, dataWhy, list}: release/project.js, data/data.js and people/people.js have the last ones.
 function projectFrame(p) {
   if (document.querySelector(".frame")) return;
   document.title = `${document.title === "Shared problem" ? "Roadmap" : document.title} · ${p.name}`;
@@ -193,7 +207,7 @@ function projectFrame(p) {
   // A page beside these, such as the data, has none of them.
   const alone = !tabs.children.length;
   if (p.agents && !alone) tabs.append(el("a", { href: p.agents, text: "Add agents" }));
-  const side = el("nav", { class: "sidenav", "aria-label": p.name }, (p.tabs || []).map((t) => el("a", { href: t.href, "aria-current": (alone ? t.href === location.pathname : t.on) ? "page" : null, text: t.name })));
+  const side = el("nav", { class: "sidenav", "aria-label": p.name }, (p.tabs || []).map((t) => el("a", { href: t.href, "aria-current": (alone ? [t.href, t.at].includes(location.pathname) : t.on) ? "page" : null, text: t.name })));
   const framed = el("div", { class: "framed" });
   main.replaceWith(el("div", { class: "frame" }, side, framed));
   framed.append(...(alone ? [] : [tabs]), main);

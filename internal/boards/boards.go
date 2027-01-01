@@ -43,8 +43,8 @@ const (
 	// ServiceHeader has the token of the service that calls, a workload of the board's
 	// environment.
 	ServiceHeader = "X-Board-Token"
-	// AppHeader has, for the Data page, a token of the app's own environment that the
-	// service made for somebody who may see all of the app's data.
+	// AppHeader has, for the Data and People pages, a token of the app's own environment that the
+	// service made for somebody who may see all of the app's data and accounts.
 	AppHeader = "X-App-Token"
 	// Problem is the one problem that each board has.
 	Problem = "app"
@@ -376,7 +376,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		return nil, nil
 	}))
 	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
-		mux.HandleFunc(m+" "+at+"/appdata/{env}/v1/{rest...}", s.serve(s.appData))
+		mux.HandleFunc(m+" "+at+"/appdata/{env}/{rest...}", s.serve(s.appData))
 	}
 	mux.HandleFunc("DELETE "+at, s.serve(func(w http.ResponseWriter, _ *http.Request, project string, _ *board) (any, error) {
 		if err := s.Repos.Remove(project); err != nil {
