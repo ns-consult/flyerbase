@@ -60,11 +60,12 @@ export interface StoredObject {
 export class StorageClient {
   constructor(private readonly opts: { url: string; token: () => Promise<string> | string; fetch?: typeof fetch }) {}
 
-  private async call(method: string, bucket: string, name: string | undefined, body?: Buffer, contentType?: string, query = ""): Promise<Response> {
+  private async call(method: string, bucket: string, name: string | undefined, body?: Buffer, contentType?: string, query = "", onlyNew = false): Promise<Response> {
     const f = this.opts.fetch ?? fetch;
     const path = name === undefined ? "" : `/${name.split("/").map(encodeURIComponent).join("/")}`;
     const headers: Record<string, string> = { authorization: `Bearer ${await this.opts.token()}` };
     if (body) headers["content-type"] = contentType || "application/octet-stream";
+    if (onlyNew) headers["if-none-match"] = "*";
     return f(`${this.opts.url.replace(/\/$/, "")}/v1/buckets/${encodeURIComponent(bucket)}/objects${path}${query}`, {
       method,
       headers,
@@ -72,9 +73,9 @@ export class StorageClient {
     });
   }
 
-  /** Uploads bytes. It fails if the store reports a hash of other bytes. */
-  async put(bucket: string, name: string, body: Buffer, contentType?: string): Promise<void> {
-    const res = await this.call("PUT", bucket, name, body, contentType);
+  /** Uploads bytes. It fails if the store reports a hash of other bytes, and with onlyNew if the name is taken. */
+  async put(bucket: string, name: string, body: Buffer, contentType?: string, onlyNew = false): Promise<void> {
+    const res = await this.call("PUT", bucket, name, body, contentType, "", onlyNew);
     if (!res.ok) throw new FlyerbaseError(res.status, `storage put ${name}: ${await res.text()}`);
     const { md5Hash } = (await res.json()) as { md5Hash?: string };
     if (md5Hash && md5Hash !== md5(body)) throw new Error(`storage put ${name}: the store has other bytes`);
@@ -82,25 +83,52 @@ export class StorageClient {
 
   /** Downloads an object; undefined if there is none. */
   async get(bucket: string, name: string): Promise<{ body: Buffer; contentType: string } | undefined> {
+    const bytes = await this.open(bucket, name);
+    return bytes && { body: Buffer.from(await bytes.arrayBuffer()), contentType: bytes.headers.get("content-type") ?? "application/octet-stream" };
+  }
+
+  /** The object's signed address, which needs no token; undefined if there is none. */
+  async signed(bucket: string, name: string): Promise<{ url: string; expiresAt: string } | undefined> {
     const res = await this.call("GET", bucket, name, undefined, undefined, "?alt=url");
     if (res.status === 404) return undefined;
     if (!res.ok) throw new FlyerbaseError(res.status, `storage get ${name}: ${await res.text()}`);
-    const { url } = (await res.json()) as { url: string };
-    const bytes = await (this.opts.fetch ?? fetch)(url); // signed: it needs no token
-    if (bytes.status === 404) return undefined;
-    if (!bytes.ok) throw new Error(`storage get ${name}: the store answered ${bytes.status}`);
-    return { body: Buffer.from(await bytes.arrayBuffer()), contentType: bytes.headers.get("content-type") ?? "application/octet-stream" };
+    return (await res.json()) as { url: string; expiresAt: string };
   }
 
-  /** Lists every object below a folder, "" for the whole bucket. */
-  async *list(bucket: string, folder = ""): AsyncGenerator<StoredObject> {
+  /** The store's answer with the object, whose body isn't read yet; undefined if there is none. range is a Range header. */
+  async open(bucket: string, name: string, range?: string): Promise<Response | undefined> {
+    const at = await this.signed(bucket, name);
+    if (!at) return undefined;
+    const res = await (this.opts.fetch ?? fetch)(at.url, range ? { headers: { range } } : undefined);
+    if (res.status === 404) return undefined;
+    if (!res.ok) throw new Error(`storage get ${name}: the store answered ${res.status}`);
+    return res;
+  }
+
+  /** Gives an object another name in its bucket, and with move ends the old one; false if there is no such object. */
+  async copy(bucket: string, name: string, to: string, move = false): Promise<boolean> {
+    const res = await this.call("POST", bucket, to, undefined, undefined, `?${new URLSearchParams({ copyFrom: name, ...(move ? { move: "true" } : {}) })}`);
+    if (res.status === 404) return false;
+    if (!res.ok) throw new FlyerbaseError(res.status, `storage copy ${name}: ${await res.text()}`);
+    return true;
+  }
+
+  /** Lists every object whose name begins with prefix, which may end inside a name. */
+  async *withPrefix(bucket: string, prefix: string): AsyncGenerator<StoredObject> {
+    for await (const f of this.list(bucket, prefix.slice(0, prefix.lastIndexOf("/") + 1), (folder) => folder.startsWith(prefix))) {
+      if (f.name.startsWith(prefix)) yield f;
+    }
+  }
+
+  /** Lists every object below a folder, "" for the whole bucket, but for those below the folders in it that enter refuses. */
+  async *list(bucket: string, folder = "", enter?: (folder: string) => boolean): AsyncGenerator<StoredObject> {
     for (let pageToken: string | undefined; ; ) {
       const q = new URLSearchParams({ folder, pageSize: "1000", ...(pageToken ? { pageToken } : {}) });
       const res = await this.call("GET", bucket, undefined, undefined, undefined, `?${q}`);
       if (!res.ok) throw new FlyerbaseError(res.status, `storage list ${bucket}/${folder}: ${await res.text()}`);
       const page = (await res.json()) as { files: StoredObject[]; folders: string[]; nextPageToken?: string };
       yield* page.files;
-      for (const f of page.folders) yield* this.list(bucket, f);
+      for (const f of page.folders) if (!enter || enter(`${f}/`)) yield* this.list(bucket, f);
       if (!page.nextPageToken) return;
       pageToken = page.nextPageToken;
     }

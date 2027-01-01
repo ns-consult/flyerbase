@@ -45,6 +45,10 @@
       "types": "./dist/src/pubsub.d.ts",
       "default": "./dist/src/pubsub.js"
     },
+    "./storage": {
+      "types": "./dist/src/files.d.ts",
+      "default": "./dist/src/files.js"
+    },
     "./tasks": {
       "types": "./dist/src/tasks.d.ts",
       "default": "./dist/src/tasks.js"

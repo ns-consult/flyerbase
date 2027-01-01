@@ -15,6 +15,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -39,6 +41,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -63,6 +67,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -89,6 +95,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
 ---
@@ -108,6 +116,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -134,6 +144,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   serviceAccountName: "orders"
   scaling:
     minScale: 2
@@ -159,6 +171,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
     - name: "MAIL_KEY"
       valueFrom:
         secretKeyRef:
@@ -187,6 +201,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -213,6 +229,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     concurrency: 1
   trigger:
@@ -237,6 +255,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -259,6 +279,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   scaling:
     maxScale: 7
   trigger:
@@ -284,6 +306,8 @@ spec:
       value: "https://id.example.com"
     - name: "MIN_INSTANCES"
       value: "2"
+    - name: "FLYERBASE_BUCKETS"
+      value: "acme.appspot.com=uploads"
   resources:
     limits:
       memory: "512Mi"

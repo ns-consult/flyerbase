@@ -159,6 +159,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
 - `PubSub` of the bridge kit publishes from server code to Flyerbase's topics, like the one of `@google-cloud/pubsub`
   ([Move a Pub/Sub topic](docs/migrating-from-firebase.md#move-a-pubsub-topic)).
+- `getStorage()` of the bridge kit reads and writes Flyerbase's files from server code, with the calls of
+  `firebase-admin/storage` ([Read and write files](migrate/firebase-bridge/README.md#read-and-write-files)).
 - So do functions of the 1st generation (`firebase-functions/v1`), for documents, files, topics,
   schedules, tasks and calls
   ([Functions of the 1st generation](migrate/firebase-bridge/README.md#functions-of-the-1st-generation)).

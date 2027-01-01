@@ -147,6 +147,9 @@ function resource(name: string, exported: string, fn: unknown, o: CodebaseOption
     : { image: o.image, args: [program, o.app, exported] };
 
   const env: Values[] = Object.entries(o.env ?? {}).map(([k, value]) => ({ name: k, value }));
+  // For getStorage() of the kit, in functions of every kind.
+  const buckets = Object.entries(o.buckets ?? {}).map((pair) => pair.join("=")).join(",");
+  if (buckets && o.env?.FLYERBASE_BUCKETS === undefined) env.push({ name: "FLYERBASE_BUCKETS", value: buckets });
   for (const s of (endpoint.secretEnvironmentVariables as { key: string; secret?: string }[] | undefined) ?? []) {
     env.push({ name: s.key, valueFrom: { secretKeyRef: { name: o.secret ?? `${o.codebase}-secrets`, key: s.secret ?? s.key } } });
   }

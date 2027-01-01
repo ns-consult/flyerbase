@@ -627,7 +627,7 @@ Dependencies decide the order across products:
 | Cloud Functions, HTTP and callable | [Public function](functions.md#public-functions) on Knative | A new address for its callers, or a [weighted route](#split-an-http-function) at the edge | Runs today, on a cluster with the edge installed |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other. The bridge kit has a [`getFunctions().taskQueue()`](../migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched) for the code that adds tasks | Runs today |
 | Pub/Sub | [Topics](functions.md#topics) | Subscribers first, then publishers ([below](#move-a-pubsub-topic)) | Runs today, without ordering keys and message schemas |
-| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
+| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers, download URL rewrite, and [`getStorage()` for server code](../migrate/firebase-bridge/README.md#read-and-write-files). |
 | Remote Config | Config API, flagd, OpenFeature | Import the template as a flag set | Runs today |
 | Hosting | Hosting server | Name the domain in the [environment's values](edge.md#your-own-domains), then point its DNS at the edge | Runs today, on a cluster with the edge installed |
 | Cloud Messaging | [Messaging API](messaging.md) | Leave it, or move the token registry and the fan-out ([below](#push-messages)). Delivery passes through FCM and APNs either way | Runs today |
