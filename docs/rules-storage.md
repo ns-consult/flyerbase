@@ -4,7 +4,8 @@
 [Storage API](storage.md) then decides by it who may read, list, upload and delete a file.
 It knows paths, methods, and [conditions](#conditions) on the caller, the names in the path, the time,
 the size and type of files, `matches()`, `split()`, `size()`, `lower()` and `upper()` of a text,
-`*`, `+`, `-` and `%` of numbers, a minus sign before a number, and `+` of two texts.
+`*`, `+`, `-` and `%` of numbers, a minus sign before a number, `+` of two texts, and
+[`firestore.get()` and `firestore.exists()`](#documents) of a document.
 **What it doesn't know yet, such as a file's own metadata, counts as no**, so the ruleset never lets in
 anybody whom Firebase keeps out.
 
@@ -153,10 +154,78 @@ service firebase.storage {
 - Other fields of a file, such as `md5Hash`, `metadata` and `timeCreated`, aren't translated, also where an argument or a
   `let` is the file. Neither is `request.method`.
 - In a listing, the file's own name isn't known, as on Firebase: a condition that needs what `{file}` or `{rest=**}`
-  at the end of the path stands for is a no for `list`. The names of the folders are there.
+  at the end of the path stands for is a no for `list`. The names of the folders are there. Only in the path of
+  [a document](#documents) is `{file}` the name of each file, so that each one is listed by its own document.
 - A function sees its arguments, its `let`s, and the names and functions of the `match` statements around it, the nearest
   first. It doesn't see those of whoever calls it. A function that calls itself isn't translated.
 - An agent that acts for a user has the user's uid and no claims.
+
+## Documents
+
+A file often belongs to a document, and who may open it stands there. `firestore.get()` reads a document of the
+project's Firestore, and `firestore.exists()` says whether it is there:
+
+```text
+rules_version = '2';
+service firebase.storage {
+  function isMember(group) {
+    let entry = firestore.get(/databases/(default)/documents/groups/$(group)/members/$(request.auth.uid));
+    return entry.data.active == true;
+  }
+  match /b/{bucket}/o {
+    match /orders/{orderId}/{file} {
+      allow read: if request.auth.token.team in
+        firestore.get(/databases/(default)/documents/orders/$(orderId)).data.teams;
+      allow delete: if
+        firestore.get(/databases/(default)/documents/orders/$(orderId)).data.status == 'draft';
+    }
+    match /groups/{group}/{file} { allow get: if isMember(group); }
+    match /uploads/{file} {
+      allow create: if firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+  }
+}
+```
+
+Whoever is of a team in the order's `teams` opens `orders/o1/bill.pdf`, and nobody else does. Deleting it works
+while the order's `status` is `draft`.
+
+- **The rules see each document as it was committed last**, as the [rules of documents](rules-firestore.md) do:
+  the rules service reads it from the leader of the commit log for every question, not from a copy that may be
+  behind. Once a change of the order is committed, the next request is decided by it, so a team that the order
+  was taken from can't open its files any more. A listing asks about each file with its own document, page by page.
+- The path is a document of the default database: `/databases/(default)/documents/` and then collections and
+  documents in turn. Its parts are fixed words, `$(name)` of a name of the file's path, and
+  `$(request.auth.uid)`, also where an argument or a `let` of a function is one of them. The names of collections
+  and fields are the app's own, and documents can lie in those of others, such as `groups/$(group)/members/$(uid)`.
+- Another database, a path that names a collection and not a document, and any other part, such as a claim or
+  `$(orderId + 'x')`, aren't translated: the report names the line, and that `allow` lets nobody in. The other
+  statements still count.
+- `firestore.get(…).data` is the document's fields, also those inside of maps, such as `.data.meta.owner`.
+  `firestore.get(…).id` is the last part of its path.
+- Values are compared as what they are: texts, numbers, yes or no, lists and maps. A document that isn't there, a
+  field that it doesn't have, and a field of another kind than the value it is compared with are an error, and so
+  a no, also with `!=`: `firestore.get(p).data.mode != 'private'` is a no if `mode` is missing or `true`.
+  `!firestore.exists(p)` is a yes if the document isn't there, and `x || true` stays a yes.
+- A timestamp, bytes, a reference or a geopoint in a document is compared with nothing here: that part is a no. So
+  the rules never let in somebody whom Firebase keeps out.
+- Without a caller there is no `request.auth.uid`, so a path with it is an error, and `!firestore.exists()` of it a no.
+- Copying a file asks the document of the file that it reads and of the one that it creates, and moving asks the
+  one of the file that it deletes too.
+- A question whose rules look nothing up reads no document. The Storage API sends the rules service what the
+  condition needs, and the rules service reads the documents. **For this it needs `-imported`, `-nats`, `-project`
+  and `-env`**, of the project and environment whose documents the rules read:
+
+  ```sh
+  flyerbase-rules -rules files/ -imported -nats nats://localhost:4222 -project demo -env dev
+  ```
+
+  Without them no condition that looks something up holds.
+- If the commit log doesn't answer, nothing is decided: the caller gets a 503, and no decision is logged. A request
+  whose rules look nothing up goes on as before.
+- If the commit log answers that it has no stream for the database at all, say because nothing was ever written
+  to it or `-project` or `-env` is another one, the rules service logs a warning and each part of a condition that
+  looks a document up is a no, `!firestore.exists()` too. The other parts still count, so `x || true` stays a yes.
 
 ## Methods
 
@@ -184,7 +253,8 @@ them as for anybody else.
   while the rules engine looks for changes by itself. Until then a statement whose path or condition is new lets nobody in.
   A ruleset imported before `*`, `+`, `-` and `%` were translated keeps its earlier conditions until it is imported again.
 - `flyerbase-storage` works the conditions out, and the ruleset asks for each by a digest of its text. So
-  `request.time` goes by the clock of `flyerbase-storage`.
+  `request.time` goes by the clock of `flyerbase-storage`. A condition with `firestore.get()` or `firestore.exists()`
+  the rules service works out, with the time that `flyerbase-storage` sends it.
 - `flyerbase-storage` doesn't start if `files/` has no ruleset for files, such as one of Firestore's rules.
 - A file with both services is imported for Firestore, and the report names `firebase.storage` as skipped.
   Put the rules for files into a file of their own.

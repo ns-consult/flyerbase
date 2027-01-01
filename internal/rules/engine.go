@@ -61,6 +61,9 @@ type Request struct {
 	Reshape Reshape `json:"-"`
 	// Shadows says so of an enforcement point elsewhere: it answers Decision.Shadow.
 	Shadows bool `json:"shadows,omitempty"`
+	// Lookup is what the conditions of an imported ruleset for files that look up
+	// documents ask about. The Loader works them out if it is a Resolver.
+	Lookup json.RawMessage `json:"lookup,omitempty"`
 }
 
 // Decision is the answer, with enough detail to explain it later.
@@ -243,6 +246,9 @@ func (e *Engine) evaluate(ctx context.Context, rs *RuleSet, r Request, now time.
 		ctxMap[k] = v
 	}
 	ctxMap["now"] = now.UTC().Format(time.RFC3339Nano)
+	if err := e.resolve(ctx, rs, r, ctxMap); err != nil {
+		return d, err
+	}
 	var refs []types.EntityUID
 	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
 	if err != nil {

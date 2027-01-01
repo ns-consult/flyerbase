@@ -177,6 +177,9 @@ func (t *translator) allow(a *firestore.Allow, path firestore.Template, in *scop
 	if cond == nil {
 		t.matches[covers] = true
 	} else {
+		if cond.looksUp() {
+			cond.Methods = slices.Sorted(maps.Keys(may))
+		}
 		covers = cond.key()
 		t.conditions[covers] = cond
 	}

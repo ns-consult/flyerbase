@@ -20,6 +20,9 @@ type condition struct {
 	Match string     `json:"match"`
 	If    *node      `json:"if"`
 	Funcs []function `json:"functions,omitempty"`
+	// Methods are those of a condition that looks up documents: the rules service
+	// works it out, and only for these.
+	Methods []string `json:"methods,omitempty"`
 }
 
 type function struct {
@@ -75,6 +78,10 @@ func (c *condition) check(parts int) error {
 			want = 3
 		case opStored, opIncoming:
 			want = 0
+		case opGet, opExists:
+			if len(n.X) < 2 || len(n.X)%2 != 0 {
+				return false
+			}
 		case "name":
 			limit = parts
 		case "arg":
@@ -153,6 +160,9 @@ func compile(match string, e firestore.Expr, s *scope) (*condition, error) {
 	}
 	c.cond.If = n
 	if err := c.fields(); err != nil {
+		return nil, err
+	}
+	if err := c.paths(); err != nil {
 		return nil, err
 	}
 	return c.cond, nil
@@ -391,6 +401,9 @@ func literal(v any, negative bool) (*node, error) {
 }
 
 func (c *compiler) call(x *firestore.Call, in env) (*node, error) {
+	if m, ok := x.Fn.(*firestore.Member); ok && in.isGlobal(m.X, "firestore") && (m.Name == opGet || m.Name == opExists) {
+		return c.document(m.Name, x.Args, in)
+	}
 	if m, ok := x.Fn.(*firestore.Member); ok {
 		if in.isGlobal(m.X, "timestamp") && m.Name == "date" && len(x.Args) == 3 {
 			args, err := c.all(x.Args, in)

@@ -119,6 +119,7 @@ type authzenRequest struct {
 	At       *time.Time            `json:"at,omitempty"`
 	Manifest string                `json:"manifest,omitempty"`
 	Shadows  bool                  `json:"shadows,omitempty"`
+	Lookup   json.RawMessage       `json:"lookup,omitempty"`
 }
 
 // manifestHeader has the id of the manifest in the answer or, with status 409,
@@ -126,7 +127,7 @@ type authzenRequest struct {
 const manifestHeader = "Flyerbase-Rules-Manifest"
 
 func (a authzenRequest) toRequest() Request {
-	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At, Manifest: a.Manifest, Shadows: a.Shadows}.restoreDoubles()
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities, At: a.At, Manifest: a.Manifest, Shadows: a.Shadows, Lookup: a.Lookup}.restoreDoubles()
 }
 
 type authzenResponse struct {
