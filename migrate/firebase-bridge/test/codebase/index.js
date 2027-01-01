@@ -25,5 +25,5 @@ exports.onGone = onDocumentDeleted({ document: "orders/{id}", database: "shop", 
 exports.thumbnail = onObjectFinalized({ bucket: "acme.appspot.com" }, () => {});
 exports.everyMorning = onSchedule({ schedule: "0 9 * * 1-5", timeZone: "Europe/Vienna", retryCount: 3, minBackoffSeconds: 5, maxBackoffSeconds: 12 }, () => {});
 exports.resizePhoto = onTaskDispatched({ retryConfig: { maxAttempts: 4, minBackoffSeconds: 10, maxDoublings: 1, maxRetrySeconds: 600 }, rateLimits: { maxConcurrentDispatches: 6, maxDispatchesPerSecond: 5 } }, () => {});
-exports.welcome = onMessagePublished({ topic: "user-signed-up", retry: true }, () => {});
+exports.sendWelcome = onMessagePublished({ topic: "user-signed-up", retry: true }, () => {});
 exports.admin = { cleanUp: onSchedule("every 5 minutes", () => {}), audit: { onAny: onDocumentWritten("{c}/{id}", () => {}) } };

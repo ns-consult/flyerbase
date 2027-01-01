@@ -200,6 +200,28 @@ spec:
 apiVersion: "flyerbase.dev/v1alpha1"
 kind: "Function"
 metadata:
+  name: "send-welcome"
+  annotations:
+    flyerbase.dev/export: "sendWelcome"
+spec:
+  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  args: ["dist/src/run-function-main.js","/app","sendWelcome"]
+  env:
+    - name: "FLYERBASE_AUDIENCE"
+      value: "shop"
+    - name: "FLYERBASE_ISSUER"
+      value: "https://id.example.com"
+    - name: "MIN_INSTANCES"
+      value: "2"
+  scaling:
+    maxScale: 7
+  trigger:
+    topic:
+      name: "user-signed-up"
+---
+apiVersion: "flyerbase.dev/v1alpha1"
+kind: "Function"
+metadata:
   name: "thumbnail"
   annotations:
     flyerbase.dev/export: "thumbnail"
@@ -247,25 +269,3 @@ spec:
     maxScale: 7
   http:
     public: true
----
-apiVersion: "flyerbase.dev/v1alpha1"
-kind: "Function"
-metadata:
-  name: "welcome"
-  annotations:
-    flyerbase.dev/export: "welcome"
-spec:
-  image: "ghcr.io/acme/functions@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  args: ["dist/src/run-function-main.js","/app","welcome"]
-  env:
-    - name: "FLYERBASE_AUDIENCE"
-      value: "shop"
-    - name: "FLYERBASE_ISSUER"
-      value: "https://id.example.com"
-    - name: "MIN_INSTANCES"
-      value: "2"
-  scaling:
-    maxScale: 7
-  trigger:
-    topic:
-      name: "user-signed-up"

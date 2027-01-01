@@ -42,7 +42,7 @@ describe("a codebase as Functions", () => {
     assert.equal(r.stdout, readFileSync(golden, "utf8"));
     const notes = r.stderr.split("\n").filter((l) => l.startsWith("note: "));
     assert.equal(notes.length, 6, r.stderr);
-    assert.match(notes.join("\n"), /admin\.audit\.onAny, admin\.cleanUp, .*, webhook, welcome: region: \["europe-west1"\] has no counterpart/);
+    assert.match(notes.join("\n"), /admin\.audit\.onAny, admin\.cleanUp, .*, webhook: region: \["europe-west1"\] has no counterpart/);
     assert.match(notes.join("\n"), /insideOnly: invoker/);
     assert.match(notes.join("\n"), /onGone: vpcConnector/);
     assert.match(notes.join("\n"), /onOrder: labels/);
