@@ -454,7 +454,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, []PackageTe
 		return nil, nil, err
 	}
 	var findings []Finding
-	card.Tests, findings = b.mustPass()
+	card.Tests, findings = b.mustPass(in.Against == nil)
 	if card.Demo = b.runs[0].shown(in.Spec); card.Demo != nil && card.Demo.Printed == "" && card.Demo.Result != "build-failed" {
 		findings = append(findings, Finding{Kind: FindDemoSilent, Subject: s.Demo.Package + " " + s.Demo.Test,
 			Detail: fmt.Sprintf("The demo, %s %s, prints nothing on the base. So whoever approves the change can't see what it was like before.", s.Demo.Package, s.Demo.Test),
@@ -860,8 +860,10 @@ func (b baseRuns) declared(ip, name string) bool {
 }
 
 // mustPass lists each must-pass test's results, and finds the ones that
-// don't exist, pass on the base, flake or skip.
-func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
+// don't exist, pass on the base, flake or skip. asksNew says that one that passes there is
+// a mistake. It is none where the spec adds to one that is locked already: by now, another
+// task's change can have brought what a test of that one asks for.
+func (b baseRuns) mustPass(asksNew bool) ([]BaseTest, []Finding) {
 	var tests []BaseTest
 	var out []Finding
 	unbuilt := map[string]bool{}
@@ -881,6 +883,10 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 					Fix:    fmt.Sprintf("Check the name in mustPass, and that the locked file declaring %s parses.", name)})
 			case !same(rs):
 				out = append(out, flaky(subject, rs))
+			case rs[0] == "pass" && !asksNew:
+				out = append(out, Finding{Kind: FindPassesOnBase, Subject: subject,
+					Detail: fmt.Sprintf("%s passes on the commit that the change was made on. Something else may have brought what it asks for since it was locked.", subject),
+					Fix:    "Nothing, if it was locked before. If this version adds it, leave it out of mustPass: it has to keep passing all the same."})
 			case rs[0] == "pass":
 				out = append(out, Finding{Kind: FindPassesOnBase, Blocks: true, Subject: subject,
 					Detail: fmt.Sprintf("%s passes on the base, so it asks for nothing new.", subject),

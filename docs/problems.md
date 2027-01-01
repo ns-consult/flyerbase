@@ -1409,7 +1409,7 @@ Each finding comes with a one-line suggested fix:
 | Finding | Blocks the lock | What it means |
 |---|---|---|
 | `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
-| `passes-on-base` | yes | A must-pass test already passes. |
+| `passes-on-base` | yes | A must-pass test already passes. It doesn't block [an objection's tests](#an-objection-with-a-test): what was locked before may have been met by another change since. |
 | `flaky` | unless it isn't the spec's | A must-pass test gave different results across the runs, or a package came to an end in one and not in another. A test that the repository has, and that failed in one run and not in the next, only warns: a hand-in that fails nothing else gets [a second look](#the-platforms-checker). |
 | `base-fails` | yes | Another test fails on the base in each run, or a package that must keep passing doesn't build or finish. Where the must-pass tests don't build on the base, the tests that the repository itself has in their package run without the locked files. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |

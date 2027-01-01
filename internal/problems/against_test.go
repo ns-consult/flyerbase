@@ -94,6 +94,13 @@ func TestSpecCheckAgainstAChange(t *testing.T) {
 			want:  AgainstCheck{Fails: true, Gate: GateKeepPassing, Detail: "./calc: TestSubBelowZero failed"},
 			finds: []string{"no-fakes "},
 		},
+		// As a test that was locked before, and that another task's change has passed since.
+		"a test that must pass does without it": {
+			spec: adding(t, "calc/more_test.go", subBelowZero, "TestSubBelowZero"), change: change(oddCalc),
+			want: AgainstCheck{Fails: true, Tests: []PackageTests{{Package: "./calc", Tests: []string{"TestSubBelowZero"}}}, Gate: GateMustPass,
+				Detail: "./calc TestSubBelowZero failed"},
+			finds: []string{"no-fakes ", "passes-on-base ./calc TestSubBelowZero", "unmapped-test ./calc TestSubBelowZero"},
+		},
 		"nothing is wrong with it": {
 			spec: adding(t, "calc/more_test.go", moreAdds, "TestAddMore"), change: change(fixedCalc),
 			finds: []string{"shows-nothing! task-1", "unmapped-test ./calc TestAddMore", "no-fakes "},
