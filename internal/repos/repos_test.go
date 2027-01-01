@@ -36,7 +36,7 @@ func same(a, b files) bool {
 
 func put(t *testing.T, s *Store, project, base string, f files) string {
 	t.Helper()
-	m, err := s.Merge(t.Context(), project, Change{Base: base, Files: f, Author: "Heron", Message: "Do it"})
+	m, err := s.Merge(t.Context(), project, Change{Base: base, Files: f, Author: "Heron", Message: "Do it", Task: "one"})
 	if err != nil || m.Commit == "" {
 		t.Fatalf("merge: %+v, %v", m, err)
 	}
@@ -159,5 +159,89 @@ func TestRefuses(t *testing.T) {
 	}
 	if at, _ := s.Head(context.Background(), "shop"); at != "" {
 		t.Error("removed, and still there")
+	}
+}
+
+// What tools do collects on beta, a release takes all of it, and an earlier one can come
+// back without losing anything.
+func TestReleases(t *testing.T) {
+	ctx, s := t.Context(), &Store{Dir: t.TempDir()}
+	if err := s.StartBeta(ctx, "shop"); !errors.Is(err, ErrBad) {
+		t.Fatalf("a beta of nothing: %v", err)
+	}
+	a := put(t, s, "shop", "", of("a", "1"))
+	if _, err := s.Release(ctx, "shop", a, a, "olivia"); !errors.Is(err, ErrBad) {
+		t.Fatalf("a release without a beta: %v", err)
+	}
+	for range 2 {
+		if err := s.StartBeta(ctx, "shop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func() *Released {
+		t.Helper()
+		r, err := s.Released(ctx, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := at(); r.Main != a || r.Beta != a || !r.Same || len(r.Waiting) != 0 || len(r.Releases) != 1 || r.Releases[0].Source != a {
+		t.Fatalf("at first: %+v", r)
+	}
+	b := put(t, s, "shop", a, of("a", "2"))
+	c := put(t, s, "shop", b, of("a", "3"))
+	if r := at(); r.Main != a || r.Beta != c || r.Same || len(r.Waiting) != 2 || r.Waiting[0].Commit != c || r.Waiting[0].Title != "Do it" || r.Waiting[0].Task != "one" || r.Waiting[0].Author != "Heron" {
+		t.Fatalf("two changes: %+v", r)
+	}
+	if _, err := s.Release(ctx, "shop", a, b, "olivia"); !errors.Is(err, ErrMoved) {
+		t.Fatalf("a release of what nobody sees on beta any more: %v", err)
+	}
+	r1, err := s.Release(ctx, "shop", a, c, "oli\nvia\nFlyerbase-Source: x")
+	if err != nil || r1.Source != c || r1.Back != "" || r1.By != "oli via Flyerbase-Source: x" {
+		t.Fatalf("%+v %v", r1, err)
+	}
+	if again, err := s.Release(ctx, "shop", a, c, "olivia"); err != nil || *again != *r1 {
+		t.Fatalf("the same call again: %+v %v", again, err)
+	}
+	d := put(t, s, "shop", c, of("a", "4"))
+	if _, err := s.Release(ctx, "shop", a, d, ""); !errors.Is(err, ErrMoved) {
+		t.Fatalf("a release on an older one: %v", err)
+	}
+	r2, err := s.Release(ctx, "shop", r1.Commit, d, "")
+	if err != nil || r2.Source != d {
+		t.Fatalf("%+v %v", r2, err)
+	}
+	// The one before comes back, and what came after it waits again.
+	u, err := s.Release(ctx, "shop", r2.Commit, r1.Commit, "alice")
+	if err != nil || u.Source != c || u.Back != r1.Commit {
+		t.Fatalf("%+v %v", u, err)
+	}
+	if f, err := s.FilesAt(ctx, "shop", u.Commit); err != nil || !same(f, of("a", "3")) {
+		t.Fatalf("%q %v", f, err)
+	}
+	if r := at(); r.Main != u.Commit || r.Beta != d || len(r.Waiting) != 1 || r.Waiting[0].Commit != d || len(r.Releases) != 4 || r.Releases[3].Commit != a {
+		t.Fatalf("after going back: %+v", r)
+	}
+	// Tools go on from beta, and even the very first version can come back.
+	if f, err := s.FilesAt(ctx, "shop", d); err != nil || !same(f, of("a", "4")) {
+		t.Fatalf("%q %v", f, err)
+	}
+	if _, err := s.Release(ctx, "shop", u.Commit, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := at(); r.Releases[0].Source != a || len(r.Waiting) != 3 {
+		t.Fatalf("back at the start: %+v", r)
+	}
+	if _, err := s.FilesAt(ctx, "shop", b); !errors.Is(err, ErrMoved) {
+		t.Fatalf("a version that was never released: %v", err)
+	}
+	has, err := s.Has(ctx, "shop", c, []string{a, b, d})
+	if err != nil || !has[a] || !has[b] || has[d] {
+		t.Fatalf("%v %v", has, err)
+	}
+	var out bytes.Buffer
+	if ok, err := s.Bundle(ctx, "shop", &out); err != nil || !ok || !bytes.Contains(out.Bytes(), []byte("refs/heads/beta")) {
+		t.Fatalf("bundle: %v %v", ok, err)
 	}
 }

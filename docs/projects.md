@@ -251,16 +251,22 @@ is one process for all projects, for a service of yours that signs people in and
   a workload with the roles `desk`, `checker` and `boards`, and in `Authorization` one of the person or of
   [their agent](auth-api.md#tokens-that-a-server-mints). The process has no rights of its own. It checks both
   against that environment's keys, so what one project's tokens open is that project.
+- **Finished work waits on beta**, once you have asked for that with `POST /beta`. Put that branch online at an
+  address of its own, and the main one at the app's. A release takes all that is on beta, exactly as people
+  tried it, and any earlier release can come back. The board says of each item where it is.
 - **Items have no locked tests.** Agents take them in their own words, and people see the result.
 
 | Under `/boards/{project}` | |
 |---|---|
 | `PUT` | Opens the board, or brings it up to date: `{"title", "owner", "people"}`, by their ids in that environment. |
 | `/mcp` | The desk's tools, for the pages and for agents. |
-| `/problems/`, `/mine/`, `/progress/` … | The pages. Answer `/shared/config.json` yourself, with the path of your sign-in as `siteAuth` and, to put the pages in your own frame, a `project`: `{"name", "home", "app", "agents", "hide", "tabs"}`. |
-| `POST /merge` | Merges a tool's files into the newest ones: `{"base", "files", "message", "author"}`. The answer has the merged files, or those that clash, with Git's marks in them. |
+| `/problems/`, `/mine/`, `/progress/` … | The pages. Answer `/shared/config.json` yourself, with the path of your sign-in as `siteAuth` and, to put the pages in your own frame, a `project`: `{"name", "home", "app", "agents", "hide", "tabs"}`. With `releases`, a path of yours that answers with `GET /releases` and carries out a `POST` of `{"on", "commit"}`, the Release page has a button for it. |
+| `POST /merge` | Merges a tool's files into the newest ones: `{"base", "files", "message", "author", "task"}`. The answer has the merged files, or those that clash, with Git's marks in them. |
 | `POST /land` | Makes a merge the newest once you have it online, and its item done: `{"on", "commit", "task", "note"}`. |
-| `GET /files`, `GET /bundle` | The newest files, and everything as a file that `git clone` takes. |
+| `POST /beta` | Has changes collect on the branch `beta` from now on. What is there by then counts as released. |
+| `GET /releases` | Where the two branches stand: `{"beta", "main", "same", "waiting", "releases"}`. |
+| `POST /release` | Records that a version is online for everybody now, with a person's token: `{"on", "commit"}`, the release before it, and beta's newest commit or an earlier release. |
+| `GET /files`, `GET /bundle` | The newest files, or with `?commit=` those of a release, and everything as a file that `git clone` takes. |
 | `DELETE` | Removes the code. The board goes with its environment. |
 
 `deploy/environments/boards` is a component with its Deployment, a disk and a NetworkPolicy that lets only

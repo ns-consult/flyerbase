@@ -71,6 +71,7 @@ function pickBox(c) {
 function takenBackBox(c) {
   const b = c.takenBack;
   if (!b) return null;
+  if (ownReleases()) return el("div", { class: "banner info", text: `It was online, until an earlier release was put back ${ago(b.at)}.` });
   return el("div", { class: "banner warn" },
     el("div", {}, el("b", { text: `The main branch had this change, and a commit there took it back ${ago(b.at)}. ` }),
       "It went out together with others, and all of them were taken back, so the fault may be in another one."),

@@ -27,7 +27,7 @@ func TestPage(t *testing.T) {
 		"/progress/": `src="progress.js"`, "/progress/progress.js": "epicsCard", "/progress/numbers.js": "function median", "/progress/people.js": "function peopleOf", "/progress/product.js": "function newsCard", "/progress/progress.css": ".stagebar",
 		"/mine/": `src="mine.js"`, "/mine/mine.js": "anglesBox", "/mine/gaps.js": "function waitsForAttack", "/mine/mine.css": ".track", "/mine/alerts.js": "desk_alerts", "/mine/sw.js": "showNotification", "/mine/app.json": `"standalone"`,
 		"/ideas/": `src="ideas.js"`, "/ideas/ideas.js": "desk_idea_back", "/ideas/idea.js": "desk_idea_decide", "/ideas/ideas.css": ".idearow",
-		"/release/": `src="release.js"`, "/release/release.js": "desk_changes", "/release/approve.js": "desk_approve", "/release/admit.js": "desk_admit",
+		"/release/": `src="release.js"`, "/release/release.js": "desk_changes", "/release/approve.js": "desk_approve", "/release/admit.js": "desk_admit", "/release/project.js": "config.project.releases",
 		"/demo/": `src="demo.js"`, "/demo/demo.js": "desk_demo_answer", "/demo/player.js": "function newPlayer", "/demo/demo.css": ".player",
 		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open",
 		"/allow/": `src="allow.js"`, "/allow/allow.js": "AES-GCM", "/allow/allow.css": ".allowcode",

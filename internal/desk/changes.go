@@ -516,10 +516,14 @@ func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []
 	var out []Attention
 	if n := len(on); n > 0 {
 		a := Attention{Reason: NeedsRelease, Detail: fmt.Sprintf("%s passed every check and %s on %s: %s.", changesWord(n), plural(n, "is", "are"), p.branch, strings.Join(on, ", "))}
-		if releases {
+		switch {
+		case p.untested:
+			a.Detail = fmt.Sprintf("%s %s on %s, and %s no release yet: %s.", changesWord(n), plural(n, "is", "are"), p.branch, plural(n, "is in", "are in"), strings.Join(on, ", "))
+			a.Fix = "Try what is new there, then release it on the Release page."
+		case releases:
 			a.Detail += fmt.Sprintf(" %s to the main branch once the problem's owner approves %s.", plural(n, "It goes", "They go"), plural(n, "it", "them"))
 			a.Fix = fmt.Sprintf("Approve what should be on the main branch. This shows what each change does, and asks: flyerbase desk approve -problem %s -all", p.id)
-		} else {
+		default:
 			a.Detail += fmt.Sprintf(" No release has taken %s to the main branch yet.", plural(n, "it", "them"))
 			a.Fix = fmt.Sprintf("Release what should be on the main branch. This says what each change does: flyerbase desk changes -problem %s", p.id)
 		}

@@ -91,7 +91,7 @@ func ask(t *testing.T, method, url, service, bearer string, in, out any) int {
 func TestProjectsApart(t *testing.T) {
 	at, ps := world(t)
 	good, rivals := ps["shop"].token(t, "workload", Role), ps["rival"].token(t, "workload", Role)
-	calls := map[string]string{"/files": "GET", "/bundle": "GET", "/merge": "POST", "/land": "POST", "/mcp": "POST", "": "PUT"}
+	calls := map[string]string{"/files": "GET", "/bundle": "GET", "/merge": "POST", "/land": "POST", "/beta": "POST", "/release": "POST", "/releases": "GET", "/mcp": "POST", "": "PUT"}
 	for path, method := range calls {
 		for name, tok := range map[string]string{"nobody": "", "another project's service": rivals, "a person": ps["shop"].token(t, "user", Role),
 			"an agent": ps["shop"].token(t, "agent", Role), "a service without the role": ps["shop"].token(t, "workload", "desk")} {
@@ -124,6 +124,12 @@ func TestProjectsApart(t *testing.T) {
 	}
 	if got := ask(t, "POST", at+"/boards/shop/land", good, ps["rival"].token(t, "user"), LandIn{Task: "x"}, nil); got != 401 {
 		t.Errorf("another project's person finishes an item: %d", got)
+	}
+	if got := ask(t, "POST", at+"/boards/shop/release", good, ps["rival"].token(t, "user"), ReleaseIn{Commit: m.Commit}, nil); got != 401 {
+		t.Errorf("another project's person releases: %d", got)
+	}
+	if got := ask(t, "POST", at+"/boards/shop/release", good, ps["shop"].token(t, "agent"), ReleaseIn{Commit: m.Commit}, nil); got != 403 {
+		t.Errorf("an agent releases: %d", got)
 	}
 	for _, name := range []string{"Shop", "shop--board", "..%2frival", "shop.git"} {
 		if got := ask(t, "GET", at+"/boards/"+name+"/files", good, "", nil, nil); got != 404 {

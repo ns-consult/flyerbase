@@ -528,7 +528,7 @@ function refuseBox(t, a) {
   const ready = () => { go.disabled = r.busy || !r.reason.trim(); };
   ready();
   return el("div", { class: "refuse" },
-    el("label", {}, el("b", { text: "What is wrong with it?" }), el("textarea", { rows: 3, maxlength: 1000, "data-keep": "refuse", disabled: r.busy, placeholder: "It only suits the tests, because…", text: r.reason, oninput: (e) => { r.reason = e.target.value; ready(); } })),
+    el("label", {}, el("b", { text: "What is wrong with it?" }), el("textarea", { rows: 3, maxlength: 1000, "data-keep": "refuse", disabled: r.busy, placeholder: status.untested ? "What isn't right yet" : "It only suits the tests, because…", text: r.reason, oninput: (e) => { r.reason = e.target.value; ready(); } })),
     el("p", { class: "muted", text: (a.rejected ? "Whoever takes the task next reads this, instead of starting from this change." : "Whoever takes the task next reads this. The task goes back to the agents, unless another hand-in passed too.") + " This can't be taken back" + (changeId(a.patch) ? "." : ", and the pull request stays open until you close it.") }),
     r.error ? el("div", { class: "banner err", role: "alert", text: r.error }) : null,
     el("div", { class: "chips" }, go, el("button", { class: "btn", type: "button", disabled: r.busy, text: "Cancel", onclick: () => { refusing = null; render(); } })));
