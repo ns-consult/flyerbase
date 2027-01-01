@@ -80,8 +80,9 @@ type Apps struct {
 	// {project}, {env} and {label}, the environment's name at the front,
 	// stand for the environment's own.
 	Values string
-	// FunctionsImage runs the functions in spec.app. Empty refuses an app that
-	// has some.
+	// FunctionsImage runs the functions in spec.app. Empty takes the one whose
+	// digest is in Values, beside those of the services. Without either, an app
+	// that has functions is refused.
 	FunctionsImage string
 	// FunctionRuntime is the RuntimeClass that they run in.
 	FunctionRuntime string
@@ -121,6 +122,11 @@ func (a *Apps) load() error {
 	}
 	if err := sigsyaml.Unmarshal(minimal, &a.minimal); err != nil {
 		return err
+	}
+	if a.FunctionsImage == "" {
+		if a.FunctionsImage, err = a.functionsImage(); err != nil {
+			return fmt.Errorf("app values: %w", err)
+		}
 	}
 	// The operator's mistakes show at the start, not with the first app.
 	env := &v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{Project: "example", Environment: "prod", App: &v1alpha1.EnvironmentApp{}},

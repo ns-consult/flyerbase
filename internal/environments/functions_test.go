@@ -56,6 +56,30 @@ func TestCheckFiles(t *testing.T) {
 	}
 }
 
+// The image can be pinned in the values, where those of the services are.
+func TestFunctionsImage(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, tt := range []struct{ values, want string }{
+		{"", ""},
+		{"images: {digests: {flyerbase-app-functions: \"\"}}", ""},
+		{"images: {digests: {flyerbase-app-functions: \"" + digest + "\"}}", "us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-app-functions@" + digest},
+		{"images: {repository: reg.example.com/a, digests: {flyerbase-app-functions: \"" + digest + "\"}}", "reg.example.com/a/flyerbase-app-functions@" + digest},
+	} {
+		a := &Apps{Values: appValues(t) + "\n" + tt.values}
+		if err := a.load(); err != nil || a.FunctionsImage != tt.want {
+			t.Errorf("%s: %q, %v", tt.values, a.FunctionsImage, err)
+		}
+	}
+	a := &Apps{Values: appValues(t) + "\nimages: {digests: {flyerbase-app-functions: main}}"}
+	if err := a.load(); err == nil {
+		t.Error("a tag is taken for a digest")
+	}
+	a = &Apps{Values: appValues(t), FunctionsImage: "kit"}
+	if err := a.load(); err != nil || a.FunctionsImage != "kit" {
+		t.Error(a.FunctionsImage, err)
+	}
+}
+
 // What keeps an app's code in its place, whatever the app says.
 func TestAppFunctionsRender(t *testing.T) {
 	a := &Apps{Values: appValues(t), FunctionsImage: "kit@sha256:1", FunctionRuntime: "gvisor"}
