@@ -1067,7 +1067,7 @@ stays. A webhook's sender needs the new host.
 | `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`): [`flyerbase functions secrets set`](../../docs/functions.md#secrets) saves them there |
 | `serviceAccount` | `serviceAccountName`, the part before the `@` |
 | `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody, and `http.name` with the name for callers |
-| the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name), the schedule and its `timeZone` | `trigger` |
+| the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name, which one with dots or underscores needs), the schedule and its `timeZone` | `trigger` |
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
@@ -1086,7 +1086,9 @@ at 14:00 is alone in its hour. End that one at `13:59`.
 
 **Environments.** The variables of the codebase's `.env` and `.env.prod` (`--environment
 prod`) go to every function, and parameters such as `defineInt("MIN_INSTANCES")` get their
-values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` functions belong
+values from them. A parameter that isn't there has its `default`, in the options and in the
+function's environment, and the program says which. One with neither stops it, where Firebase's
+CLI would ask. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` functions belong
 there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
 

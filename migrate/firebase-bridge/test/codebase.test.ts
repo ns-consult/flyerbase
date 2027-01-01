@@ -50,7 +50,7 @@ describe("a codebase as Functions", () => {
   });
 
   test("another environment has its own values, and can do without a function", () => {
-    const r = generate("--leave-out", "admin.cleanUp");
+    const r = generate("--leave-out", "admin.cleanUp", "--bucket", "acme.appspot.com=uploads");
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /admin-clean-up/);
     assert.match(r.stdout, /name: "MIN_INSTANCES"\n +value: "0"/);
@@ -73,6 +73,10 @@ describe("a codebase as Functions", () => {
     assert.match(badTopic.refused[0], /^hears: the topic "projects\/p\/topics\/news": a topic's name has/);
     const noBucket = codebase({ f: onObjectFinalized({ bucket: "no-default-bucket" }, () => {}) }, { image, app: "/app", codebase: "shop" });
     assert.match(noBucket.refused[0], /names no bucket/);
+    for (const bucket of ["acme.firebasestorage.app", "my_bucket"]) {
+      const wrong = codebase({ f: onObjectFinalized({ bucket }, () => {}) }, { image, app: "/app", codebase: "shop" });
+      assert.match(wrong.refused[0], new RegExp(`^f: the bucket ${bucket}: .* --bucket ${bucket}=NAME$`));
+    }
   });
 
   test("names", async () => {
@@ -205,8 +209,8 @@ exports.onOrder = onDocumentCreated("orders/{id}", () => {});`;
   });
 });
 
-async function serve(name: string): Promise<{ url: string; stop: () => Promise<number | null>; log: () => string }> {
-  const child = spawn(process.execPath, [path.join(kit, "dist/src/run-request-main.js"), dir, name], { env: env() });
+async function serve(name: string, at = dir): Promise<{ url: string; stop: () => Promise<number | null>; log: () => string }> {
+  const child = spawn(process.execPath, [path.join(kit, "dist/src/run-request-main.js"), at, name], { env: env() });
   let log = "";
   const port = await new Promise<string>((resolve, reject) => {
     const read = (b: Buffer) => {
@@ -223,6 +227,68 @@ async function serve(name: string): Promise<{ url: string; stop: () => Promise<n
     stop: () => new Promise((resolve) => { child.once("exit", resolve); child.kill("SIGTERM"); }),
   };
 }
+
+describe("the parameters of a codebase", () => {
+  let app: string;
+  const code = `
+const { defineBoolean, defineInt, defineList, defineSecret, defineString } = require("firebase-functions/params");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onRequest } = require("firebase-functions/v2/https");
+const database = defineString("DB", { default: "orders-db" });
+const least = defineInt("LEAST", { default: 2 });
+const list = defineList("LIST", { default: ["a", "b"] });
+const on = defineBoolean("ON", { default: true });
+const label = defineString("LABEL", { default: database });
+const empty = defineString("EMPTY", { default: "" });
+const key = defineSecret("KEY");
+exports.onOrder = onDocumentCreated({ document: "orders/{id}", database, minInstances: least, maxInstances: on.equals(true).thenElse(5, 9), secrets: [key] }, () => {});
+exports.tell = onRequest((_req, res) => void res.json([database.value(), least.value(), list.value(), on.value(), label.value(), empty.value()]));
+`;
+  before(() => {
+    app = mkdtempSync(path.join(tmpdir(), "fb-params-"));
+    writeFileSync(path.join(app, "package.json"), '{ "name": "params", "main": "index.js" }');
+    writeFileSync(path.join(app, "index.js"), code);
+    symlinkSync(path.join(kit, "node_modules"), path.join(app, "node_modules"), "dir");
+  });
+  after(() => rmSync(app, { recursive: true, force: true }));
+  const deploy = (more: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, [path.join(kit, "dist/src/codebase-main.js"), app, "--image", image], { encoding: "utf8", env: { ...env(), ...more } });
+
+  test("have their defaults, in the options and in the function's environment", () => {
+    const r = deploy();
+    assert.equal(r.status, 0, r.stderr);
+    for (const want of [/database: "orders-db"/, /minScale: 2/, /maxScale: 5/, /"DB"\n +value: "orders-db"/, /"LIST"\n +value: "\[\\"a\\",\\"b\\"\]"/, /"ON"\n +value: "true"/, /"LABEL"\n +value: "orders-db"/, /"EMPTY"\n +value: ""/]) assert.match(r.stdout, want);
+    assert.match(r.stderr, /note: parameters that aren't in the \.env files: DB=orders-db \(the code's default\), LEAST=2/);
+    assert.doesNotMatch(r.stderr, /KEY/);
+  });
+
+  test("have the values of the .env file before their defaults", () => {
+    writeFileSync(path.join(app, ".env"), "DB=shop\nON=false\n");
+    const r = deploy({ LEAST: "3" });
+    rmSync(path.join(app, ".env"));
+    assert.equal(r.status, 0, r.stderr);
+    for (const want of [/database: "shop"/, /minScale: 3/, /maxScale: 9/, /"LABEL"\n +value: "shop"/]) assert.match(r.stdout, want);
+    assert.match(r.stderr, /\.env files: LEAST=3 \(from this shell\)/);
+  });
+
+  test("have their defaults in a function that is run without them", async () => {
+    const f = await serve("tell", app);
+    try {
+      assert.deepEqual(await (await fetch(f.url)).json(), ["orders-db", 2, ["a", "b"], true, "orders-db", ""]);
+    } finally {
+      await f.stop();
+    }
+  });
+
+  test("stop the deploy if one has neither", () => {
+    writeFileSync(path.join(app, "index.js"), code.replace(', { default: "orders-db" }', ""));
+    const r = deploy();
+    writeFileSync(path.join(app, "index.js"), code);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /neither a value nor a default: DB/);
+  });
+});
 
 describe("an onRequest function", () => {
   test("gets requests as on Cloud Functions", async () => {
