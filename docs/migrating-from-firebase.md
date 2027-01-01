@@ -689,8 +689,9 @@ To go back later, start a rollout with `stable` and `candidate` exchanged and th
 
 ## Move a Pub/Sub topic
 
-1. Give each `onMessagePublished` function a Function with `trigger.topic` and the topic's name. In Firebase and in
-   Flyerbase, `event.data.message` has `json`, `attributes`, `messageId` and `publishTime`, so a handler that reads
+1. Give each `onMessagePublished` function a Function with `trigger.topic` and the topic's name. The bridge kit
+   [does this for a whole codebase](../migrate/firebase-bridge/README.md#deploy-a-whole-codebase) and runs the function
+   unchanged. If you write the handler anew: in Firebase and in Flyerbase, `event.data.message` has `json`, `attributes`, `messageId` and `publishTime`, so a handler that reads
    those stays as it is. Two differences: a payload that was published as JSON has no `data`, and `messageId` has
    another form.
 2. Declare the topic in the rules and permit its publishers ([rules](rules.md#topics)).

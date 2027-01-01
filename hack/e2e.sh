@@ -49,7 +49,7 @@ kubectl -n flyerbase-system patch deploy/flyerbase-functions --type=json -p '[
 log "project env $NS"
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace $NS flyerbase.dev/project=demo flyerbase.dev/env=dev --overwrite >/dev/null
-# The flyer example's rules, who may do what with a job (docs/jobs.md), and a task queue.
+# The flyer example's rules, who may do what with a job (docs/jobs.md), a task queue and a topic.
 RULES=$OUT/rules
 rm -rf "$RULES" && cp -R "$ROOT/examples/flyer-triage/rules" "$RULES"
 cat >>"$RULES/schema.cedarschema" <<'CEDAR'
@@ -65,10 +65,20 @@ action enqueue appliesTo {
   resource: [TaskQueue],
   context: RequestContext,
 };
+entity EventTopic;
+action publish appliesTo {
+  principal: [User, Workload],
+  resource: [EventTopic],
+  context: RequestContext,
+};
 CEDAR
 cat >"$RULES/91-tasks.cedar" <<'CEDAR'
 @id("people-have-photos-resized")
 permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"resize-photo");
+CEDAR
+cat >"$RULES/92-topics.cedar" <<'CEDAR'
+@id("people-say-who-signed-up")
+permit (principal is User, action == Action::"publish", resource == EventTopic::"user-signed-up");
 CEDAR
 cat >"$RULES/90-jobs.cedar" <<'CEDAR'
 @id("admins-run-export")
@@ -585,11 +595,11 @@ done
 [ "$CODE" = 404 ] || fail "a function that is closed again still answers $CODE"
 
 log "a Firebase codebase"
-# One function of each of five kinds (hack/e2e/codebase), deployed by one command and
+# One function of each of six kinds (hack/e2e/codebase), deployed by one command and
 # reached the way that a Firebase app reaches them.
-five() { "$OUT/flyerbase-cli" functions deploy -namespace $NS -codebase five "$@" "$OUT/codebase.yaml"; }
-five -wait 6m || { kubectl -n $NS get functions,pods || true; fail "the codebase wasn't deployed"; }
-[ "$(five | grep -c ': unchanged$')" = 5 ] || fail "the second deploy of the codebase changed something"
+whole() { "$OUT/flyerbase-cli" functions deploy -namespace $NS -codebase whole "$@" "$OUT/codebase.yaml"; }
+whole -wait 6m || { kubectl -n $NS get functions,pods || true; fail "the codebase wasn't deployed"; }
+[ "$(whole | grep -c ': unchanged$')" = 6 ] || fail "the second deploy of the codebase changed something"
 saw() { # Function, what its log has to say
   local said
   for _ in $(seq 1 60); do
@@ -638,6 +648,9 @@ curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/queues/resize-photo/tas
   -H 'Content-Type: application/json' -d "{\"data\": {\"photo\": \"$ORDER.jpg\"}}" || fail "the task wasn't taken"
 saw resize-photo "resizePhoto got $ORDER.jpg"
 saw every-minute "everyMinute ran"
+curl -fsS -o /dev/null -X POST http://127.0.0.1:18081/v1/topics/user-signed-up/messages -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"json\": {\"uid\": \"$ORDER\"}, \"attributes\": {\"plan\": \"free\"}}" || fail "the message wasn't taken"
+saw welcome "welcome got $ORDER free"
 
 # For "function logs" below: it gets the events that the next step writes.
 kubectl apply -f - >/dev/null <<YAML
@@ -698,8 +711,8 @@ kubectl -n $NS delete function/rejects --wait=false >/dev/null
 # Not before: until the dispatcher learns that a function is gone it gives up on what it
 # sends there, and that alert, of the same namespace, would hold back the one above for five
 # minutes. It learns so within seconds, and not when the kubelet next looks by itself.
-LEFT=$(kubectl -n $NS get configmap flyerbase-triggers -o jsonpath='{.data.triggers\.json}' | jq '[.triggers[].name | select(IN("fn-on-order", "fn-resize-photo", "fn-every-minute", "fn-rejects") | not)] | length')
-kubectl -n $NS delete function -l flyerbase.dev/codebase=five >/dev/null
+LEFT=$(kubectl -n $NS get configmap flyerbase-triggers -o jsonpath='{.data.triggers\.json}' | jq '[.triggers[].name | select(IN("fn-on-order", "fn-resize-photo", "fn-every-minute", "fn-welcome", "fn-rejects") | not)] | length')
+kubectl -n $NS delete function -l flyerbase.dev/codebase=whole >/dev/null
 for i in $(seq 1 30); do
   APPLIED=$(kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=-1 | jq -R 'fromjson? | select(.message == "triggers applied") | .count' | tail -1)
   [ "$APPLIED" = "$LEFT" ] && break
