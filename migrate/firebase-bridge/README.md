@@ -701,6 +701,7 @@ second the name that it exports the function under. The program listens on
 | `onDocumentUpdated` | `document.v1.updated` |
 | `onDocumentDeleted` | `document.v1.deleted` and `document.v1.erased` |
 | `onDocumentWritten` | all four |
+| the same four `...WithAuthContext` | the same, with [who made the change](#who-made-the-change) |
 | `onObjectFinalized` | `object.v1.finalized` |
 | `onObjectDeleted` | `object.v1.deleted` |
 | `onSchedule` | `schedule.v1.fired` |
@@ -767,6 +768,23 @@ What the function gets, and what it doesn't:
   `messageId` isn't a number.
 - It can't make a [dry run](../../docs/functions.md#dry-run), since the code would
   do what it always does. Such a delivery gets a 400, and the function isn't called.
+
+### Who made the change
+
+`onDocumentCreatedWithAuthContext` and its like get `authId`, the [`authid`](../../docs/events.md) of
+the event, and its `authtype` as one of Firebase's words:
+
+| `authtype` | `authType` | `authId` |
+|---|---|---|
+| `user`, `anonymous` | `unknown` | the user's id |
+| `operator` | `unknown` | as in the event |
+| `workload`, `agent` | `service_account` | its name in Flyerbase, not a service account's address |
+| `unauthenticated` | `unauthenticated` | none |
+| `system` | `system` | as in the event |
+
+Firebase's list has no word for a person, and `unknown` is for everybody that it doesn't name. What it has in
+`authId` for somebody who is signed in to an app isn't documented, so look at how your
+code compares it.
 
 ### Functions of the 1st generation
 
@@ -1071,6 +1089,9 @@ prod`) go to every function, and parameters such as `defineInt("MIN_INSTANCES")`
 values from them. `FLYERBASE_ISSUER` and `FLYERBASE_AUDIENCE` for `onCall` functions belong
 there too. Both files end up readable in the `Function`, so keep passwords in secrets.
 `--leave-out cleanUp` makes no function for an export.
+
+The mirrors of this kit (`mirrorDocuments`, `mirrorCollections`, `mirrorDatabase`, `mirrorObjects`)
+copy out of Firebase, so they stay there. The program says so and makes no `Function` for them.
 
 If an export can't run on Flyerbase, such as one that hears of changes in the
 Realtime Database, the program names each and writes nothing. `--leave-out` goes on without them.
