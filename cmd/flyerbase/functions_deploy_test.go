@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
@@ -220,6 +224,27 @@ func TestDeployOfAFirebaseCodebase(t *testing.T) {
 	setReady(metav1.ConditionFalse, "no such image")
 	_, err = deploy(strings.Replace(mail, "image: mail", "image: mail2", 1), other, wait)
 	fails(err, "send: Because: no such image")
+}
+
+// A client that limits its own requests refuses one right away that would have to wait for
+// its turn past its deadline. What gets said is still that the function isn't ready.
+func TestDeployWaitsWithABusyClient(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = v1alpha1.AddToScheme(scheme)
+	fn := &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "send"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(fn).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if end, ok := ctx.Deadline(); ok && time.Until(end) < 50*time.Millisecond {
+				return errors.New("client rate limiter Wait returned an error: rate: Wait(n=1) would exceed context deadline")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	d := &deployment{client: c, out: io.Discard, namespace: "shop", wait: 200 * time.Millisecond, poll: 10 * time.Millisecond}
+	err := d.ready(t.Context(), []*v1alpha1.Function{fn})
+	if err == nil || !strings.Contains(err.Error(), "deployed, but not ready after 200ms") {
+		t.Fatalf("ready: %v", err)
+	}
 }
 
 func TestDeployRefusesFiles(t *testing.T) {

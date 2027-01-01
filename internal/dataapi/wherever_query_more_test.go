@@ -248,7 +248,18 @@ func groupedInOrder(out map[string]any) []string {
 	return paths
 }
 
-func groupedName(word string) string { return fmt.Sprintf("%s%d", word, rand.IntN(90000)+10000) }
+// groupedName is a name that no other call gets: two groups with the same one would have the
+// rules of both.
+func groupedName(word string) string {
+	for {
+		name := fmt.Sprintf("%s%d", word, rand.IntN(90000)+10000)
+		if _, taken := groupedNames.LoadOrStore(name, true); !taken {
+			return name
+		}
+	}
+}
+
+var groupedNames sync.Map
 
 // groupedPlaces makes documents of the group at the top and in places of any
 // depth, each with an owner, a score that others may have too, and public.

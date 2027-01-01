@@ -1207,13 +1207,16 @@ func (d *deskCLI) tool(name string, args []string) error {
 		case *pr != "" && *patch+*base != "":
 			return errors.New("give -pr, or -patch with -base, and not both")
 		case *pr == "" && *base == "":
-			return errors.New("-patch needs -base, the whole id of the commit that the change was made on")
+			return errors.New("-patch needs -base, the commit that the change was made on")
 		case *patch != "":
 			b, err := d.readText(*patch)
 			if err != nil {
 				return err
 			}
 			in.Diff = string(b)
+			if in.Base, err = wholeCommit(*base); err != nil {
+				return err
+			}
 		}
 	}
 	// Before the desk is asked anything, so a lease isn't taken for a
