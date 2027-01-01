@@ -93,7 +93,7 @@ ordinary pod, which reached it, except those in the other app's namespace, whose
 | A loop without end, 400 calls that are never answered | half a CPU at most; too many calls get a 429 |
 | Print without end | 1.1 GB of logs in 13 seconds, then the pod is stopped |
 
-During all but the first three the other app's function was called twice a second. It always answered, in under 25 ms.
+During the last four the other app's function was called twice a second. It always answered, in under 25 ms.
 
 With the packages of Stripe, OpenAI and Zod a new pod answers after 4 to 5 seconds on a machine that is ready, and so does
 an app that slept. It uses 78 MB, gVisor included, and reserves 128 MiB and a twentieth of a CPU.
