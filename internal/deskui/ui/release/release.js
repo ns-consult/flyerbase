@@ -55,6 +55,7 @@ function demoBox(c) {
 const objected = (c) => (c.readings || []).some((r) => r.objects);
 function readingsBox(c) {
   const all = c.readings || [];
+  if (!all.length && ownReleases()) return noReview();
   if (!all.length) return got.getsRead ? el("p", { class: "muted", text: "No other agent has read it yet." }) : null;
   return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker, sendBackBox(c, r)));
 }
@@ -168,6 +169,7 @@ function changeCard(c) {
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
     wantsNote(c),
     wholeBox(c),
+    lookBox(c),
     readingsBox(c),
     demoBox(c),
     demoLine(c),

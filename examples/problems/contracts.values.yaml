@@ -2341,6 +2341,7 @@ rules:
       // Whoever made a change doesn't read it, and neither does another agent of
       // theirs: they would look at their own work. The problem's owner decides about
       // the release anyway, so an agent of theirs may read what another of them made.
+      // So may any on a problem without locked tests, whose people all decide.
       @id("reading-not-the-maker")
       forbid (
         principal,
@@ -2357,18 +2358,23 @@ rules:
       )
       when {
         resource has person && resource.handin has author && resource.handin.author == resource.person &&
-        !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)))
+        !(resource.problem.owner == resource.person || (resource.problem has owners && resource.problem.owners.contains(resource.person)) ||
+          (resource.problem has untested && resource.problem.untested))
       };
 
       // A model has the same blind spots as others of its family, so the reader's is
-      // of another one, for certain.
+      // of another one, for certain. On a problem without locked tests any other agent may
+      // look: a small team may have tools of one maker only, or ones that don't say what they run.
       @id("reading-another-family")
       forbid (
         principal,
         action == Action::"create",
         resource is Reading
       )
-      when { resource has makerModel && !(resource has makerFamily && resource.makerFamily != resource.family) };
+      when {
+        resource has makerModel && !(resource has makerFamily && resource.makerFamily != resource.family) &&
+        !(resource.problem has untested && resource.problem.untested)
+      };
 
       @id("reading-immutable")
       forbid (

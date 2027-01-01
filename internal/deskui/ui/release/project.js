@@ -54,14 +54,34 @@ const ask = (commit, back) => { going = { commit, on: line.main, back, busy: fal
 // was sent back.
 const loose = () => line.waiting.filter((w) => !got.changes.some((c) => c.task === w.task));
 
+// noReview says that nobody but its maker has looked at a change yet.
+function noReview() {
+  const at = config.project.agents;
+  return el("p", { class: "muted" }, "No other agent has reviewed it yet. ", at ? el("a", { href: at, text: "Connect a second one" }) : null, at ? ", and it does that by itself." : null);
+}
+
+// lookBox says what was checked before a change went to beta, and what in it is worth a
+// look: who may do what, and code from other sites.
+const checkedText = { code: "no mistakes that stop its code", files: "no missing files", keys: "no keys in its files" };
+function lookBox(c) {
+  if (!ownReleases()) return null;
+  const places = c.readFirst || [], ok = (c.checks || []).map((k) => checkedText[k]).filter(Boolean);
+  return el("div", {},
+    places.length ? el("div", { class: "banner warn" }, el("b", { text: "Look at this yourself." }), places.slice(0, 6).map((p) => el("div", { class: "said" }, `${p.why}. `, el("code", { text: p.path }))),
+      places.length > 6 ? el("div", { class: "said", text: `And ${places.length - 6} more like it.` }) : null) : null,
+    ok.length ? el("p", { class: "muted", text: `Checked before it went to beta: ${ok.length > 1 ? ok.slice(0, -1).join(", ") + " and " : ""}${ok[ok.length - 1]}.` }) : null);
+}
+
 function outBox() {
-  const n = got.changes.length, rest = loose(), app = config.project.app;
+  const n = got.changes.length, rest = loose(), app = config.project.app, no = got.changes.filter(objected);
   const try_ = line.betaAddress ? el("a", { class: "btn", href: line.betaAddress, target: "_blank", rel: "noopener", text: "Open beta" }) : null;
   if (line.same || !line.waiting.length) return el("section", { class: "card request" }, el("p", { text: "Beta and the app are the same. What your agents finish shows here first." }), try_);
   return el("section", { class: "card request" },
     el("p", { text: `${n ? `${n === 1 ? "One finished item is" : n + " finished items are"} on beta` : "Something new is on beta"}, and nobody who uses the app sees ${n > 1 ? "them" : "it"} yet. Try ${n > 1 ? "them" : "it"} there first: beta has data of its own.` }),
     rest.length ? el("details", {}, el("summary", { text: n ? `Also on beta: ${rest.length === 1 ? "one more change" : rest.length + " more changes"}` : "What it is" }),
       el("ul", {}, rest.map((w) => el("li", { text: `${w.title} (${ago(w.at)}${w.task ? ", its item isn't finished" : ""})` })))) : null,
+    no.length ? el("div", { class: "banner warn", role: "note" }, el("b", { text: no.length === 1 ? `An agent objects to ${n === 1 ? "it" : "one of them"}. ` : `Agents object to ${no.length} of them. ` }), "Read why before you release: ",
+      no.flatMap((c, i) => [i ? ", " : "", el("a", { href: "#change-" + c.task, text: c.title || c.task })]), ".") : null,
     (line.secrets || []).length ? el("div", { class: "banner", role: "note" }, `Beta has ${line.secrets.length === 1 ? "a secret" : "secrets"} that the app lacks: ${line.secrets.join(", ")}. What needs ${line.secrets.length === 1 ? "it" : "them"} won't work after a release. `,
       el("a", { href: line.secretsAt, text: "Set it for the app" })) : null,
     going && !going.back ? sure(`Everything on beta goes to ${app ? app.replace(/^https:\/\//, "") : "the app"} now, for everybody who uses it. You can put the version before back afterwards.`)

@@ -33,6 +33,8 @@ import (
 	"github.com/ns-consult/flyerbase/internal/deskui"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/front"
+	"github.com/ns-consult/flyerbase/internal/pagecheck"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/repos"
 )
 
@@ -248,6 +250,13 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
+// MergeOut is a merge with the mistakes that it brings. Whoever asked for it decides
+// whether it goes online with them.
+type MergeOut struct {
+	*repos.Merged
+	Faults []pagecheck.Fault `json:"faults,omitempty"`
+}
+
 // LandIn is a merged change that is online now.
 type LandIn struct {
 	// On and Commit are Merged's.
@@ -335,10 +344,11 @@ func (s *Server) Handler() (http.Handler, error) {
 			return nil, err
 		}
 		m, err := s.Repos.Merge(r.Context(), project, in)
-		if err != nil {
-			return nil, err
+		if err != nil || m.Commit == "" || m.Commit == m.On {
+			return MergeOut{Merged: m}, err
 		}
-		return m, nil
+		found, err := s.check(r.Context(), project, m.On, m.Files)
+		return MergeOut{m, found.Faults}, err
 	}))
 	mux.HandleFunc("POST "+at+"/land", s.serve(s.land))
 	mux.HandleFunc("GET "+at+"/bundle", s.serve(func(w http.ResponseWriter, r *http.Request, project string, _ *board) (any, error) {
@@ -360,6 +370,18 @@ func (s *Server) Handler() (http.Handler, error) {
 		return nil, nil
 	}))
 	return mux, nil
+}
+
+// check looks at a change for what anybody can see without running it.
+func (s *Server) check(ctx context.Context, project, on string, files map[string][]byte) (pagecheck.Report, error) {
+	before := map[string][]byte{}
+	if on != "" {
+		var err error
+		if before, err = s.Repos.At(ctx, project, on); err != nil {
+			return pagecheck.Report{}, err
+		}
+	}
+	return pagecheck.Changes(before, files), nil
 }
 
 // land makes a change the project's newest, and its item done.
@@ -403,8 +425,66 @@ func (s *Server) land(_ http.ResponseWriter, r *http.Request, project string, b 
 		return nil, refusal{http.StatusForbidden, "a person finishes an item, or somebody's agent"}
 	}
 	token, _ := authn.BearerToken(r)
-	return map[string]bool{"landed": landed, "done": true},
-		b.desk.Land(context.WithoutCancel(ctx), b.as(token), c, desk.Landing{Task: in.Task, Base: in.On, Commit: in.Commit, Diff: diff, Note: in.Note, Tokens: in.Tokens})
+	done := desk.Landing{Task: in.Task, Base: in.On, Commit: in.Commit, Diff: diff, Note: in.Note, Tokens: in.Tokens}
+	steps, whole, err := s.Repos.Work(ctx, project, in.Task)
+	if err != nil {
+		slog.WarnContext(ctx, "only the last change of an item is on record", "project", project, "err", err)
+	}
+	if len(steps) > 0 {
+		done.Base, done.Diff = steps[0].On, whole
+	} else if landed && in.Commit != in.On {
+		steps = []repos.Step{{On: in.On, Commit: in.Commit}}
+	}
+	done.Checks, done.Places = s.checked(ctx, project, steps)
+	return map[string]bool{"landed": landed, "done": true}, b.desk.Land(context.WithoutCancel(ctx), b.as(token), c, done)
+}
+
+// checked are the checks that an item's changes pass, and where whoever reviews it looks
+// first. They are online by now, so nothing here turns them away.
+func (s *Server) checked(ctx context.Context, project string, steps []repos.Step) (passed []string, first []problems.Place) {
+	if len(steps) == 0 {
+		return nil, nil
+	}
+	// With what others did in between, so it only says what is left of each step.
+	last, err := s.Repos.At(ctx, project, steps[len(steps)-1].Commit)
+	var whole pagecheck.Report
+	if err == nil {
+		whole, err = s.check(ctx, project, steps[0].On, last)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "a change isn't checked", "project", project, "err", err)
+		return nil, nil
+	}
+	failed := map[string]bool{}
+	for i, step := range steps {
+		files, err := s.Repos.At(ctx, project, step.Commit)
+		var found pagecheck.Report
+		if err == nil {
+			found, err = s.check(ctx, project, step.On, files)
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "a change isn't checked", "project", project, "commit", step.Commit, "err", err)
+			return nil, nil
+		}
+		if i == len(steps)-1 { // what an earlier one got wrong may be right by now
+			for _, f := range found.Faults {
+				failed[f.Check] = true
+			}
+		}
+		for _, p := range found.Places {
+			// Of what came and went again, nothing is left to look at.
+			if now := func(q problems.Place) bool { return q.Path == p.Path && q.Why == p.Why }; !slices.ContainsFunc(whole.Places, now) || slices.ContainsFunc(first, now) {
+				continue
+			}
+			first = append(first, p)
+		}
+	}
+	for _, name := range pagecheck.All {
+		if !failed[name] {
+			passed = append(passed, name)
+		}
+	}
+	return passed, first
 }
 
 // stand says where the project's branches are, once its board says the same.

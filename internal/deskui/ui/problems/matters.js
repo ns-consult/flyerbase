@@ -14,7 +14,7 @@ function firstOf(text, most) {
 // matterText is why, in a few words, what there is to it, and what to press.
 function matterText(m) {
   switch (m.why) {
-    case "disagree": return ["Agents disagree", ["Its change passed every test. ", el("b", { text: begin(agentName(m.agent, shared(m.agent))) }), ` read it and objects: "${firstOf(m.says, 220)}"`], "Judge for yourself"];
+    case "disagree": return ["Agents disagree", [status && status.untested ? "It is finished. " : "Its change passed every test. ", el("b", { text: begin(agentName(m.agent, shared(m.agent))) }), ` read it and objects: "${firstOf(m.says, 220)}"`], "Judge for yourself"];
     case "touches": return [`It changes ${listed(m.touches || [])}`, ["Its change passed every test. A mistake there does the most harm, so it is worth a look."], "Look at it"];
     case "unbroken": return ["Nobody has broken its tests yet", [`Agents tried ${count(m.fakes, "wrong fix", "wrong fixes")}, and the tests caught ${m.fakes === 1 ? "it" : "all of them"}. What did they not think of?`], "Try to break it"];
     default: return null; // a newer desk knows more

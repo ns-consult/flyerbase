@@ -278,13 +278,20 @@ is one process for all projects, for a service of yours that signs people in and
   address of its own, and the main one at the app's. A release takes all that is on beta, exactly as people
   tried it, and any earlier release can come back. The board says of each item where it is.
 - **Items have no locked tests.** Agents take them in their own words, and people see the result.
+- **Each change is looked at before it goes online,** without running it: code that no browser reads, files and
+  imports that lead nowhere, and keys in files. `POST /merge` answers with the mistakes that the change brings, also those
+  that it only makes together with somebody else's, and your service decides whether it goes on. What was wrong
+  before doesn't count against it.
+- **Another agent reviews what one finished,** with `desk_read_next` and `desk_read`. Any other agent may, whatever
+  model it runs. What it finds stands beside the change on the Release page, with what the change does to the rules
+  and which other sites it loads code from. It stops nothing: a person sends the item back or releases it.
 
 | Under `/boards/{project}` | |
 |---|---|
 | `PUT` | Opens the board, or brings it up to date: `{"title", "owner", "people"}`, by their ids in that environment. |
 | `/mcp` | The desk's tools, for the pages and for agents. |
 | `/problems/`, `/mine/`, `/progress/` … | The pages. Answer `/shared/config.json` yourself, with the path of your sign-in as `siteAuth` and, to put the pages in your own frame, a `project`: `{"name", "home", "app", "agents", "hide", "tabs"}`. With `releases`, a path of yours that answers with `GET /releases` and carries out a `POST` of `{"on", "commit"}`, the Release page has a button for it. |
-| `POST /merge` | Merges a tool's files into the newest ones: `{"base", "files", "message", "author", "task"}`. The answer has the merged files, or those that clash, with Git's marks in them. |
+| `POST /merge` | Merges a tool's files into the newest ones: `{"base", "files", "message", "author", "task"}`. The answer has the merged files, or those that clash, with Git's marks in them. `faults` has the mistakes that it brings: `{"check", "path", "line", "text"}`. |
 | `POST /land` | Makes a merge the newest once you have it online, and its item done: `{"on", "commit", "task", "note"}`. |
 | `POST /beta` | Has changes collect on the branch `beta` from now on. What is there by then counts as released. |
 | `GET /releases` | Where the two branches stand: `{"beta", "main", "same", "waiting", "releases"}`. |

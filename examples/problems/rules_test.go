@@ -85,6 +85,13 @@ func engine(t *testing.T) *rules.Engine {
 		}, Parents: coll("problems")},
 		// pub: a public problem, as Flyerbase's own start: its owner is the
 		// only person on it, the house agent drafts specs and she locks them.
+		// small: a small team's, without locked tests. Helper made its one change.
+		uid("Problem", "small"): {Attrs: map[string]any{
+			"owner": "olivia", "owners": []any{"olivia", "bob"}, "title": "Shop", "visibility": "members", "untested": true,
+			"members": []any{"olivia", "bob"}, "lockers": []any{"olivia", "bob"}, "houseAgents": []any{},
+		}, Parents: coll("problems")},
+		uid("Task", "smt1"):   {Attrs: map[string]any{"problem": "small", "title": "Task", "contentHash": "hs1", "status": "done"}, Parents: coll("tasks")},
+		uid("Handin", "smh1"): {Attrs: map[string]any{"problem": "small", "task": "smt1", "specHash": "hs1", "patch": "board:x", "author": "bob", "agent": "helper", "verified": true}, Parents: coll("handins")},
 		uid("Problem", "pub"): {Attrs: map[string]any{
 			"owner": "olivia", "title": "Public epic", "visibility": "public",
 			"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"},
@@ -1155,7 +1162,11 @@ func but(r rules.Ref, props map[string]any) rules.Ref {
 func TestReadings(t *testing.T) {
 	alices := reading("hi6", "gemini", "alice", "google", "claude")
 	pub := doc("Reading", "phi1-k", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1", "agent": "cc", "family": "google"})
+	// Nobody said which models made and read this one.
+	small := doc("Reading", "smh1-k", map[string]any{"problem": "small", "task": "smt1", "handin": "smh1", "specHash": "hs1", "agent": "gemini", "person": "bob", "family": "", "makerModel": "undeclared"})
 	run(t, []check{
+		{"without locked tests any other agent reads it", desk, create(small), true},
+		{"not the one that made it", desk, create(but(small, map[string]any{"agent": "helper"})), false},
 		{"the desk records what a member's agent found", desk, create(alices), true},
 		{"and a house agent", desk, create(reading("hi6", "house", "", "google", "claude")), true},
 		{"and about what a person made themselves", desk, create(reading("hi3", "gemini", "alice", "google", "")), true},

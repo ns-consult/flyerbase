@@ -270,6 +270,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .change .checked { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .request { display: flex; flex-direction: row; align-items: center; gap: 16px; flex-wrap: wrap; }
 .request .btn { flex: none; }
+.request > .banner { flex: 1 1 100%; }
 .request .muted { flex: 1 1 320px; }
 .demo { display: flex; flex-direction: column; gap: 10px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }

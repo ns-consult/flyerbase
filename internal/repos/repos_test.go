@@ -245,3 +245,50 @@ func TestReleases(t *testing.T) {
 		t.Fatalf("bundle: %v %v", ok, err)
 	}
 }
+
+// An item's work is all of its changes, without those that came in between, until a
+// release has them.
+func TestWork(t *testing.T) {
+	ctx, s := t.Context(), &Store{Dir: t.TempDir()}
+	step := func(base, task string, f files) string {
+		t.Helper()
+		m, err := s.Merge(ctx, "shop", Change{Base: base, Files: f, Author: "Heron", Message: "x", Task: task})
+		if err == nil {
+			_, err = s.Land(ctx, "shop", m.On, m.Commit)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Commit
+	}
+	a := step("", "", of("a", "1"))
+	if steps, _, err := s.Work(ctx, "shop", "one"); err != nil || steps != nil {
+		t.Fatalf("without a beta: %v %v", steps, err)
+	}
+	if err := s.StartBeta(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	b := step(a, "one", of("a", "first try\n"))
+	c := step(b, "one", of("a", "2\n"))
+	d := step(c, "two", of("a", "2\n", "b", "another's\n"))
+	e := step(d, "one", of("a", "2\n", "b", "another's\n", "c", "3\n"))
+	steps, diff, err := s.Work(ctx, "shop", "one")
+	if err != nil || len(steps) != 2 || steps[0] != (Step{a, c}) || steps[1] != (Step{d, e}) {
+		t.Fatalf("%v %v", steps, err)
+	}
+	if strings.Contains(diff, "first try") || strings.Contains(diff, "another's") || !strings.Contains(diff, "+2") || !strings.Contains(diff, "+3") {
+		t.Fatalf("%s", diff)
+	}
+	if f, err := s.At(ctx, "shop", c); err != nil || !same(f, of("a", "2\n")) {
+		t.Fatalf("%q %v", f, err)
+	}
+	if _, err := s.At(ctx, "shop", "HEAD"); !errors.Is(err, ErrBad) {
+		t.Fatalf("a name that is no commit: %v", err)
+	}
+	if _, err := s.Release(ctx, "shop", a, e, ""); err != nil {
+		t.Fatal(err)
+	}
+	if steps, _, err := s.Work(ctx, "shop", "one"); err != nil || len(steps) != 0 {
+		t.Fatalf("released: %v %v", steps, err)
+	}
+}
