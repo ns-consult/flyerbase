@@ -80,10 +80,13 @@ func TestDeployToTheHostedFlyerbase(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(outside), filepath.Join(dir, "app", "link")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"../evil", "app/../../evil", "notes.txt", ".flyerbase/key", "app/.git/hooks/x", "/etc/evil", "app/link/there"} {
+	for _, name := range []string{"../evil", "app/../../evil", "notes.txt", ".flyerbase/key", "app/.git/hooks/x", "/etc/evil", "app/link/there", "app/link"} {
 		if _, err := run(cloudAnswer{Base: "v9", Changed: map[string][]byte{name: []byte("x")}}, false); err == nil || read(".flyerbase/base") != "v3\n" {
 			t.Errorf("%s: %v, %q", name, err, read(".flyerbase/base"))
 		}
+	}
+	if _, err := run(cloudAnswer{Base: "v9", Changed: map[string][]byte{"app/link/there": []byte("x")}}, false); err == nil || !strings.Contains(err.Error(), "app/link is a link") {
+		t.Errorf("below a link: %v", err)
 	}
 	if _, err := os.Stat(outside); err == nil || read("notes.txt") != "n" || read(".flyerbase/key") != "k1\n" {
 		t.Fatal("it wrote outside the app")
