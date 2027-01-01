@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/fnsecrets"
 	"github.com/ns-consult/flyerbase/internal/functions"
 )
 
@@ -45,7 +46,7 @@ func TestFunctionsSecrets(t *testing.T) {
 		t.Helper()
 		now = now.Add(time.Minute)
 		var out strings.Builder
-		s := &secretsCmd{client: c, in: strings.NewReader(in), out: &out, err: &out, namespace: ns, codebase: "shop", now: func() time.Time { return now }}
+		s := &secretsCmd{Store: &fnsecrets.Store{Client: c, Namespace: ns, Codebase: "shop", Now: func() time.Time { return now }}, in: strings.NewReader(in), out: &out, err: &out}
 		err := f(s)
 		if err != nil {
 			out.WriteString(err.Error())
@@ -170,7 +171,7 @@ func TestFunctionsSecrets(t *testing.T) {
 	has(got, err, false, "used by pay", "-force")
 	got, err = destroy("STRIPE", true)
 	has(got, err, true, "STRIPE: deleted")
-	if s := secret(); len(s.Data) != 1 || string(s.Data["MAIL"]) != "m" || strings.Contains(s.Annotations[changedAnnotation], "STRIPE") {
+	if s := secret(); len(s.Data) != 1 || string(s.Data["MAIL"]) != "m" || strings.Contains(s.Annotations[fnsecrets.ChangedAnnotation], "STRIPE") {
 		t.Fatalf("%v, %v", s.Data, s.Annotations)
 	}
 

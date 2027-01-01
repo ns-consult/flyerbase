@@ -94,7 +94,7 @@ func main() {
 		HealthProbeBindAddress: *probeAddr,
 		LeaderElection:         *leaderElect,
 		// Reading through the cache would list every Secret in the cluster.
-		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}, &corev1.Pod{}}}},
+		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &appsv1.Deployment{}, &corev1.Pod{}, &v1alpha1.Function{}, &v1alpha1.BatchJob{}}}},
 		LeaderElectionID: "environments.flyerbase.dev",
 	})
 	if err != nil {

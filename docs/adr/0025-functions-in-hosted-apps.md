@@ -21,8 +21,14 @@ traffic that we pay for.
 
 1. **The command bundles, and nothing is built here.** `flyerbase deploy` makes one
    JavaScript file of `functions/` on the owner's computer, with the packages that it uses.
-   It goes online with the app's pages and rules, to beta first. We run no install scripts and
-   need no registry for each app. A package with a native part doesn't work.
+   We run no install scripts and need no registry for each app. A package with a native part
+   doesn't work.
+   - The sources go online too, since other tools and a download need them. The server merges
+     those, and never a bundle.
+   - A bundle says which sources it was made from, by their hash. If a merge brought in others'
+     changes, the server refuses the functions, and the command pulls, bundles again and resends.
+   - Sources and bundle are in the same commit as pages and rules, so a release or an undo moves
+     all of them together.
 2. **One image of ours runs it**, with the kit that already
    [runs Firebase's functions unchanged](../../migrate/firebase-bridge/README.md#run-a-firebase-function-as-it-is).
    Each export is a `Function` in the app's own namespace, which the Environment controller
@@ -36,6 +42,10 @@ traffic that we pay for.
    signed-in person of the team sets or deletes one, in the dashboard or with the command
    after a sign-in in the browser. An app's key, which is in prompts and folders, can list names. Nobody
    reads a value back, the dashboard included. A downloaded app has the names only.
+   - The Environment controller writes them, at an endpoint beside the export that checks its
+     caller the same way. It takes a value, deletes, and lists names. The caller names the
+     Environment, and the Secret's name is fixed.
+   - Secrets are in no version. Before a release, its page says which ones beta has and the app lacks.
 5. **`.env` and `.env.beta`** in `functions/` are the variables of the app and of its beta.
 6. **Caps** for each app, all in our configuration: 10 functions, 256 MiB and half a CPU for
    each instance, 2 instances, 60 seconds for a request, and the hours that it may be awake in

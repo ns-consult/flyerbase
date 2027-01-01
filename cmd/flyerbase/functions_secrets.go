@@ -14,26 +14,20 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"golang.org/x/term"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
-	"github.com/ns-consult/flyerbase/internal/functions"
+	"github.com/ns-consult/flyerbase/internal/fnsecrets"
 )
 
 const functionsSecretsUsage = `usage: flyerbase functions secrets <command> [flags]
@@ -68,30 +62,23 @@ set:
 destroy, prune:
   -force              don't ask`
 
-// changedAnnotation has, as JSON, when each key of a codebase's Secret was set.
-const changedAnnotation = "flyerbase.dev/secrets-changed"
-
-var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 // secretsCmd works on the secrets of one codebase.
 type secretsCmd struct {
-	client              client.Client
-	in                  io.Reader
-	out, err            io.Writer
-	namespace, codebase string
-	force               bool
-	now                 func() time.Time
+	*fnsecrets.Store
+	in       io.Reader
+	out, err io.Writer
+	force    bool
 }
 
 func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("functions secrets", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, functionsSecretsUsage) }
-	s := &secretsCmd{in: stdin, out: stdout, err: stderr, now: time.Now}
+	s := &secretsCmd{Store: &fnsecrets.Store{}, in: stdin, out: stdout, err: stderr}
 	project := fs.String("project", "", "")
 	env := fs.String("env", "", "")
-	fs.StringVar(&s.namespace, "namespace", "", "")
-	fs.StringVar(&s.codebase, "codebase", "", "")
+	fs.StringVar(&s.Namespace, "namespace", "", "")
+	fs.StringVar(&s.Codebase, "codebase", "", "")
 	fs.BoolVar(&s.force, "force", false, "")
 	kubeContext := fs.String("context", "", "")
 	dataFile := fs.String("data-file", "", "")
@@ -131,7 +118,7 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 	if len(pos) > 1 {
 		name = pos[1]
 	}
-	if s.codebase == "" {
+	if s.Codebase == "" {
 		app, err := readAppFile("flyerbase.yaml")
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -139,12 +126,12 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 		if err != nil || app.Functions == nil {
 			return errors.New("want -codebase, since no flyerbase.yaml here names one")
 		}
-		s.codebase = app.Functions.Codebase
+		s.Codebase = app.Functions.Codebase
 	}
-	if errs := validation.IsDNS1123Label(s.codebase); len(errs) > 0 {
-		return fmt.Errorf("-codebase %q: %s", s.codebase, errs[0])
+	if errs := validation.IsDNS1123Label(s.Codebase); len(errs) > 0 {
+		return fmt.Errorf("-codebase %q: %s", s.Codebase, errs[0])
 	}
-	if s.namespace == "" && (*project == "" || *env == "") {
+	if s.Namespace == "" && (*project == "" || *env == "") {
 		return errors.New("want -project and -env, or -namespace")
 	}
 	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
@@ -156,17 +143,17 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1alpha1.AddToScheme(scheme)); err != nil {
 		return err
 	}
-	if s.client, err = client.New(cfg, client.Options{Scheme: scheme}); err != nil {
+	if s.Client, err = client.New(cfg, client.Options{Scheme: scheme}); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	// A sleeping environment has its secrets too, so this doesn't wake it.
-	where := &appDeploy{client: s.client, project: *project, env: *env, namespace: s.namespace, dryRun: true}
+	where := &appDeploy{client: s.Client, project: *project, env: *env, namespace: s.Namespace, dryRun: true}
 	if err := where.find(ctx); err != nil {
 		return err
 	}
-	s.namespace = where.namespace
+	s.Namespace = where.namespace
 	switch pos[0] {
 	case "set":
 		return s.set(ctx, name, *dataFile, *format)
@@ -181,118 +168,11 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 	}
 }
 
-// secretsOf is the name of the Secret that has a codebase's secrets.
-// migrate/firebase-bridge/src/codebase.ts has the same.
-func secretsOf(codebase string) string { return codebase + "-secrets" }
-
 func (s *secretsCmd) say(format string, args ...any) { _, _ = fmt.Fprintf(s.out, format+"\n", args...) }
 
-// read gives the codebase's Secret, an empty one without a resource version if there is none.
-func (s *secretsCmd) read(ctx context.Context) (*corev1.Secret, error) {
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: secretsOf(s.codebase)}}
-	return secret, client.IgnoreNotFound(s.client.Get(ctx, client.ObjectKeyFromObject(secret), secret))
-}
-
-func changedTimes(secret *corev1.Secret) map[string]string {
-	out := map[string]string{}
-	_ = json.Unmarshal([]byte(secret.Annotations[changedAnnotation]), &out) // a hint, so a broken one is none
-	return out
-}
-
-// change saves what f does to the Secret's data, unless it does nothing. A change that
-// somebody else makes meanwhile stays.
-func (s *secretsCmd) change(ctx context.Context, f func(data map[string][]byte, times map[string]string)) (*corev1.Secret, error) {
-	var secret *corev1.Secret
-	again := func(err error) bool { return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) }
-	err := retry.OnError(retry.DefaultRetry, again, func() error {
-		var err error
-		if secret, err = s.read(ctx); err != nil {
-			return err
-		}
-		if len(secret.OwnerReferences) > 0 {
-			return fmt.Errorf("%s %s owns the Secret %s: change it there", secret.OwnerReferences[0].Kind, secret.OwnerReferences[0].Name, secret.Name)
-		}
-		if secret.Labels["app.kubernetes.io/managed-by"] == "Helm" {
-			return fmt.Errorf("a Helm chart made the Secret %s, and its next upgrade would take a change back: change it there", secret.Name)
-		}
-		data, times := maps.Clone(secret.Data), changedTimes(secret)
-		if data == nil {
-			data = map[string][]byte{}
-		}
-		f(data, times)
-		if maps.EqualFunc(data, secret.Data, bytes.Equal) {
-			return nil
-		}
-		raw, err := json.Marshal(times)
-		if err != nil {
-			return err
-		}
-		secret.Data = data
-		metav1.SetMetaDataAnnotation(&secret.ObjectMeta, changedAnnotation, string(raw))
-		if secret.ResourceVersion != "" {
-			return s.client.Update(ctx, secret)
-		}
-		secret.Labels = map[string]string{"app.kubernetes.io/managed-by": "flyerbase", codebaseLabel: s.codebase}
-		return s.client.Create(ctx, secret)
-	})
-	return secret, err
-}
-
-// users are what reads each of the codebase's secrets, whichever codebase it is of itself.
-type secretUsers struct {
-	functions map[string][]*v1alpha1.Function
-	all       map[string][]string // names for people
-}
-
-func (s *secretsCmd) users(ctx context.Context) (*secretUsers, error) {
-	u := &secretUsers{functions: map[string][]*v1alpha1.Function{}, all: map[string][]string{}}
-	var fns v1alpha1.FunctionList
-	if err := s.client.List(ctx, &fns, client.InNamespace(s.namespace)); err != nil {
-		return nil, err
-	}
-	for i := range fns.Items {
-		fn := &fns.Items[i]
-		for key := range s.keys(fn.Spec.Env) {
-			u.functions[key] = append(u.functions[key], fn)
-			u.all[key] = append(u.all[key], fn.Name)
-		}
-	}
-	var jobs v1alpha1.BatchJobList
-	if err := s.client.List(ctx, &jobs, client.InNamespace(s.namespace)); err != nil && !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {
-		return nil, err
-	}
-	for i := range jobs.Items {
-		for key := range s.keys(jobs.Items[i].Spec.Env) {
-			u.all[key] = append(u.all[key], "job "+jobs.Items[i].Name)
-		}
-	}
-	return u, nil
-}
-
-// keys are those of the codebase's Secret that an env reads.
-func (s *secretsCmd) keys(env []corev1.EnvVar) map[string]bool {
-	out := map[string]bool{}
-	for _, e := range env {
-		if ref := secretRef(e); ref != nil && ref.Name == secretsOf(s.codebase) {
-			out[ref.Key] = true
-		}
-	}
-	return out
-}
-
-func secretRef(e corev1.EnvVar) *corev1.SecretKeySelector {
-	if e.ValueFrom == nil {
-		return nil
-	}
-	return e.ValueFrom.SecretKeyRef
-}
-
 func (s *secretsCmd) set(ctx context.Context, name, file, format string) error {
-	if !secretName.MatchString(name) {
-		return fmt.Errorf("%q can't be the name of a secret: functions read it from a variable of this name, so it takes letters, digits and _, and doesn't begin with a digit", name)
-	}
-	if functions.Reserved(name) {
-		return fmt.Errorf("%s is set by the platform in every function: take another name", name)
+	if err := fnsecrets.CheckName(name); err != nil { // before it asks for the value
+		return err
 	}
 	if format == "" && filepath.Ext(file) == ".json" {
 		format = "json"
@@ -307,58 +187,27 @@ func (s *secretsCmd) set(ctx context.Context, name, file, format string) error {
 	if format == "json" && !json.Valid(value) {
 		return errors.New("the value isn't JSON")
 	}
-	now := s.now().UTC().Format(time.RFC3339Nano)
-	saved := false
-	secret, err := s.change(ctx, func(data map[string][]byte, times map[string]string) {
-		old, there := data[name]
-		if saved = !there || !bytes.Equal(old, value); saved {
-			data[name], times[name] = value, now
-		}
-	})
-	if err != nil {
+	done, err := s.Set(ctx, name, value)
+	secret := fnsecrets.SecretOf(s.Codebase)
+	switch {
+	case done == nil:
 		return err
-	}
-	if saved {
-		s.say("%s: saved in %s of %s", name, secret.Name, s.namespace)
-	} else {
+	case done.Saved:
+		s.say("%s: saved in %s of %s", name, secret, s.Namespace)
+	default:
 		s.say("%s: has this value already", name)
 	}
-	users, err := s.users(ctx)
+	if len(done.Restarted) > 0 {
+		s.say("starting again with it: %s", strings.Join(done.Restarted, ", "))
+	}
 	if err != nil {
-		return fmt.Errorf("the value is saved, but not which functions use it: %w", err)
+		return fmt.Errorf("the value is saved, but a function may go on with the old one: %w; run the same command again", err)
 	}
-	// An earlier run may have saved the value and not got here.
-	at := changedTimes(secret)[name]
-	var again []string
-	for _, fn := range users.functions[name] {
-		if !older(fn.Annotations[functions.SecretsAnnotation], at) {
-			continue
-		}
-		before := client.MergeFrom(fn.DeepCopy())
-		metav1.SetMetaDataAnnotation(&fn.ObjectMeta, functions.SecretsAnnotation, at)
-		if err := s.client.Patch(ctx, fn, before); err != nil {
-			return fmt.Errorf("the value is saved, but %s goes on with the old one: %w; run the same command again", fn.Name, err)
-		}
-		again = append(again, fn.Name)
-	}
-	switch {
-	case len(again) > 0:
-		s.say("starting again with it: %s", strings.Join(again, ", "))
-	case len(users.all[name]) == 0:
+	if len(done.Users) == 0 {
 		s.say("no function uses it yet. To give it to one, add this to the function's spec.env:\n"+
-			"  - name: %s\n    valueFrom: {secretKeyRef: {name: %s, key: %s}}", name, secret.Name, name)
+			"  - name: %s\n    valueFrom: {secretKeyRef: {name: %s, key: %s}}", name, secret, name)
 	}
 	return nil
-}
-
-// older says whether a time, if any, is before another.
-func older(a, b string) bool {
-	to, err := time.Parse(time.RFC3339Nano, b)
-	if err != nil {
-		return false // nobody knows when it was set
-	}
-	from, err := time.Parse(time.RFC3339Nano, a)
-	return err != nil || from.Before(to)
 }
 
 func (s *secretsCmd) terminal() (int, bool) {
@@ -402,11 +251,11 @@ func (s *secretsCmd) value(name, file string) ([]byte, error) {
 }
 
 func (s *secretsCmd) missing(name string) error {
-	return fmt.Errorf("%s in %s has no %s", secretsOf(s.codebase), s.namespace, name)
+	return fmt.Errorf("%s in %s has no %s", fnsecrets.SecretOf(s.Codebase), s.Namespace, name)
 }
 
 func (s *secretsCmd) access(ctx context.Context, name string) error {
-	secret, err := s.read(ctx)
+	secret, err := s.Read(ctx)
 	if err != nil {
 		return err
 	}
@@ -422,11 +271,11 @@ func (s *secretsCmd) access(ctx context.Context, name string) error {
 }
 
 func (s *secretsCmd) get(ctx context.Context, name string) error {
-	secret, err := s.read(ctx)
+	secret, err := s.Read(ctx)
 	if err != nil {
 		return err
 	}
-	users, err := s.users(ctx)
+	users, err := s.Users(ctx)
 	if err != nil {
 		return err
 	}
@@ -434,7 +283,7 @@ func (s *secretsCmd) get(ctx context.Context, name string) error {
 	for k := range secret.Data {
 		names[k] = true
 	}
-	for k := range users.all { // what a function wants and nobody has set
+	for k := range users { // what a function wants and nobody has set
 		names[k] = true
 	}
 	if name != "" {
@@ -444,10 +293,10 @@ func (s *secretsCmd) get(ctx context.Context, name string) error {
 		names = map[string]bool{name: true}
 	}
 	if len(names) == 0 {
-		s.say("the codebase %s has no secrets in %s", s.codebase, s.namespace)
+		s.say("the codebase %s has no secrets in %s", s.Codebase, s.Namespace)
 		return nil
 	}
-	times := changedTimes(secret)
+	times := fnsecrets.Times(secret)
 	w := tabwriter.NewWriter(s.out, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "NAME\tSET\tUSED BY")
 	for _, k := range slices.Sorted(maps.Keys(names)) {
@@ -458,42 +307,42 @@ func (s *secretsCmd) get(ctx context.Context, name string) error {
 				at = t.Format(time.RFC3339)
 			}
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", k, at, cmp.Or(strings.Join(users.all[k], ", "), "nothing"))
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", k, at, cmp.Or(strings.Join(users[k], ", "), "nothing"))
 	}
 	return w.Flush()
 }
 
 func (s *secretsCmd) destroy(ctx context.Context, name string) error {
-	secret, err := s.read(ctx)
+	secret, err := s.Read(ctx)
 	if err != nil {
 		return err
 	}
 	if _, ok := secret.Data[name]; !ok {
 		return s.missing(name)
 	}
-	users, err := s.users(ctx)
+	users, err := s.Users(ctx)
 	if err != nil {
 		return err
 	}
-	question := fmt.Sprintf("Delete %s of %s for good?", name, s.namespace)
-	if by := users.all[name]; len(by) > 0 {
+	question := fmt.Sprintf("Delete %s of %s for good?", name, s.Namespace)
+	if by := users[name]; len(by) > 0 {
 		question = fmt.Sprintf("%s is used by %s, which won't start without it. Delete it for good?", name, strings.Join(by, ", "))
 	}
 	return s.remove(ctx, question, []string{name}, nil)
 }
 
 func (s *secretsCmd) prune(ctx context.Context) error {
-	secret, err := s.read(ctx)
+	secret, err := s.Read(ctx)
 	if err != nil {
 		return err
 	}
-	users, err := s.users(ctx)
+	users, err := s.Users(ctx)
 	if err != nil {
 		return err
 	}
 	var going []string
 	for _, k := range slices.Sorted(maps.Keys(secret.Data)) {
-		if len(users.all[k]) == 0 {
+		if len(users[k]) == 0 {
 			going = append(going, k)
 		}
 	}
@@ -501,13 +350,13 @@ func (s *secretsCmd) prune(ctx context.Context) error {
 		s.say("nothing to delete: every secret is used")
 		return nil
 	}
-	return s.remove(ctx, fmt.Sprintf("No function or job of %s uses %s. Delete for good?", s.namespace, strings.Join(going, ", ")), going,
+	return s.remove(ctx, fmt.Sprintf("No function or job of %s uses %s. Delete for good?", s.Namespace, strings.Join(going, ", ")), going,
 		func() (map[string][]string, error) {
-			u, err := s.users(ctx)
+			u, err := s.Users(ctx)
 			if err != nil {
 				return nil, err
 			}
-			return u.all, nil
+			return u, nil
 		})
 }
 
@@ -531,12 +380,7 @@ func (s *secretsCmd) remove(ctx context.Context, question string, names []string
 		}
 		names = slices.DeleteFunc(names, func(k string) bool { return len(now[k]) > 0 })
 	}
-	if _, err := s.change(ctx, func(data map[string][]byte, times map[string]string) {
-		for _, k := range names {
-			delete(data, k)
-			delete(times, k)
-		}
-	}); err != nil {
+	if err := s.Delete(ctx, names...); err != nil {
 		return err
 	}
 	for _, k := range names {
