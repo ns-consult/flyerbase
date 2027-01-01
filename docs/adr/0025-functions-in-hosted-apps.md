@@ -43,6 +43,10 @@ traffic that we pay for.
    - The Environment controller writes them, at an endpoint beside the export that checks its
      caller the same way. It takes a value, deletes, and lists names. The caller names the
      Environment, and the Secret's name is fixed.
+   - This keeps a value from being shown, and not from the code. A tool's key puts code on the beta, and that
+     code can read, print or send away the beta's secrets without anybody's yes. What protects the real
+     keys is that the app has its own, and that a person releases the code that gets them. So a new secret goes to the beta
+     unless somebody says otherwise. Names in place of values in the logs help against a slip only.
    - Secrets are in no version. Before a release, its page says which ones beta has and the app lacks.
 5. **`.env` and `.env.beta`** in `functions/` are the variables of the app and of its beta. They go online
    with the sources, so every tool with a key reads them: `flyerbase deploy` refuses a value that looks like
