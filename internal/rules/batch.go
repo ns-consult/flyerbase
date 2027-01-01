@@ -13,9 +13,7 @@ import (
 // project that a page of tasks belongs to, is loaded once. The first error
 // ends it.
 func (e *Engine) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, error) {
-	ctx = context.WithValue(ctx, batchKey{}, &batch{
-		loaded: map[types.EntityUID]*Loaded{}, parents: map[types.EntityUID][]types.EntityUID{},
-	})
+	ctx = withBatch(ctx)
 	out := make([]Decision, 0, len(rs))
 	for _, r := range rs {
 		d, err := e.Evaluate(ctx, r)
@@ -28,6 +26,13 @@ func (e *Engine) EvaluateAll(ctx context.Context, rs []Request) ([]Decision, err
 }
 
 type batchKey struct{}
+
+// withBatch gives ctx a batch of its own, which the requests decided with it share.
+func withBatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, batchKey{}, &batch{
+		loaded: map[types.EntityUID]*Loaded{}, parents: map[types.EntityUID][]types.EntityUID{},
+	})
+}
 
 // batch keeps what the requests of one EvaluateAll loaded. They run one
 // after the other, so it needs no lock.

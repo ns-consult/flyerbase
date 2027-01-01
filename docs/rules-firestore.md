@@ -405,7 +405,8 @@ To enforce an imported ruleset, mount the same directory into both services:
 - `flyerbase-rules -rules DIR -imported -nats URL -project P -env E`, which takes from
   `paths.json` which documents the rules look up, for `get()` and `exists()`. As in
   Firestore, they see every write that was committed before the request
-  ([Entities](rules.md#entities)).
+  ([Entities](rules.md#entities)). With `-storage-rules`, the same service serves the
+  app's imported Storage rules too ([Documents and files together](rules-storage.md#documents-and-files-together)).
 - `flyerbase-data -firestore-ruleset DIR` (and `flyerbase-realtime`, with the same
   flag), which reads `paths.json` and
   replaces `-types`. Every document path, subcollections included, gets the

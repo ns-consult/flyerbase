@@ -23,6 +23,11 @@ validation is logged and ignored, and the live one keeps serving. Releasing new
 rules is an atomic pointer swap. Staged rollout (shadow, then canary) is in
 [rollouts](rollouts.md).
 
+With `-storage-rules DIR`, the service serves imported Storage rules beside
+`-rules`: requests about files go to them, all others to `-rules`, and
+`/healthz` shows one revision for both. See
+[Documents and files together](rules-storage.md#documents-and-files-together).
+
 ### Bundles
 
 A ruleset can be published as an OCI artifact, so it lives in a registry

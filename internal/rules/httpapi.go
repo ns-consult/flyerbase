@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,8 +10,22 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// Service is what Handler serves: an *Engine, or *Both for a service with
+// rules for documents and for files.
+type Service interface {
+	Evaluate(ctx context.Context, r Request) (Decision, error)
+	EvaluateAll(ctx context.Context, rs []Request) ([]Decision, error)
+	Shadow(ctx context.Context, qs []ShadowQuestion)
+	Plan(ctx context.Context, r PlanRequest) (Plan, error)
+	Manifest(ctx context.Context, id string) ([]byte, string, error)
+	// Revision is the one that /healthz shows.
+	Revision() string
+	Candidate() (*RuleSet, rollout.Traffic)
+}
 
 // Handler serves the decision API.
 //
@@ -23,7 +38,7 @@ import (
 // Request and response bodies follow the OpenID AuthZEN Authorization API
 // 1.0, with Flyerbase details (decision id, revision, reasons) in the
 // response context.
-func Handler(e *Engine) http.Handler {
+func Handler(e Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /access/v1/evaluation", func(w http.ResponseWriter, r *http.Request) {
 		var req authzenRequest
@@ -98,7 +113,7 @@ func Handler(e *Engine) http.Handler {
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		out := map[string]any{"status": "ok", "rulesetRevision": e.RuleSet().Revision}
+		out := map[string]any{"status": "ok", "rulesetRevision": e.Revision()}
 		if rs, t := e.Candidate(); rs != nil {
 			out["candidate"] = map[string]any{"rulesetRevision": rs.Revision, "weight": t.Weight, "mirror": t.Mirror}
 		}

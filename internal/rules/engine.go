@@ -140,6 +140,9 @@ func (e *Engine) Use(rs *RuleSet) *RuleSet { return e.current.Swap(rs) }
 // RuleSet returns the live ruleset.
 func (e *Engine) RuleSet() *RuleSet { return e.current.Load() }
 
+// Revision is the revision of the live ruleset.
+func (e *Engine) Revision() string { return e.RuleSet().Revision }
+
 // Evaluate decides one request. Errors are returned only for malformed
 // input; a rule that fails to evaluate (say, a missing entity) simply does
 // not apply, so the default is deny.

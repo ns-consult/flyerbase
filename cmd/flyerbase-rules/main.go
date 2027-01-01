@@ -81,9 +81,15 @@ func run() error {
 	bundleIdentity := flag.String("bundle-identity", "", "regular expression a bundle's keyless signing identity must match; required with a bundle")
 	bundleIssuer := flag.String("bundle-issuer", bundle.GitHubIssuer, "OIDC issuer of a bundle's signing certificate")
 	bundleDir := flag.String("bundle-dir", "/var/lib/flyerbase/bundles", "writable directory bundles and the Sigstore TUF cache go in")
+	storageDir := flag.String("storage-rules", "", "directory that `flyerbase rules import` made of a storage.rules file, served beside -rules: the Storage API's requests go to it, all others to -rules; needs -nats, -project and -env, whose documents its rules look up (docs/rules-storage.md)")
 	flag.Parse()
 	if *imported && *entities != "" {
 		return errors.New("-imported replaces -entities: set only one of them")
+	}
+	if *storageDir != "" {
+		if err := checkStorageFlags(*dir, *storageDir, *candDir, *liveBundle, *candBundle); err != nil {
+			return err
+		}
 	}
 	if *liveBundle != "" || *candBundle != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -106,6 +112,18 @@ func run() error {
 	}
 	eng := rules.New(rs)
 	slog.Info("ruleset loaded", "revision", rs.Revision, "dir", *dir)
+	var files *rules.Engine
+	if *storageDir != "" {
+		if forFiles(rs.Manifest) {
+			return fmt.Errorf("-rules %s has rules for files: with -storage-rules, -rules is for documents", *dir)
+		}
+		frs, err := loadStorage(*storageDir, nil)
+		if err != nil {
+			return fmt.Errorf("-storage-rules: %w", err)
+		}
+		files = rules.New(frs)
+		slog.Info("ruleset for files loaded", "revision", frs.Revision, "dir", *storageDir)
+	}
 
 	var js jetstream.JetStream
 	if *natsURL != "" {
@@ -121,6 +139,9 @@ func run() error {
 		defer func() { _ = nc.Drain() }()
 		js = pub.js
 		eng.Sink = rules.LogSink{Pub: pub, Subject: *subj, Source: *source}
+		if files != nil {
+			files.Sink = eng.Sink
+		}
 	}
 
 	told, stop := drain.Signals()
@@ -154,6 +175,23 @@ func run() error {
 		eng.Loader = l
 		slog.InfoContext(ctx, "reading related documents from the commit log", "entities", *entities)
 	}
+	// The rules for files read documents as they would with a service of their own,
+	// started with -imported: with a loader that knows only what their paths.json says.
+	var fileLookups *ruledata.Imported
+	if files != nil {
+		if js == nil || *project == "" || *env == "" {
+			return errors.New("-storage-rules needs -nats, -project and -env: the commit log that firestore.get() and firestore.exists() read documents from")
+		}
+		l, err := loader(js, subject.Scope{Project: *project, Env: *env, Database: *db}, *shards, "")
+		if err != nil {
+			return err
+		}
+		fileLookups = &ruledata.Imported{From: l}
+		if err := fileLookups.Add(*storageDir); err != nil {
+			return fmt.Errorf("-storage-rules: %w", err)
+		}
+		files.Loader = fileLookups
+	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-rules")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -161,6 +199,11 @@ func run() error {
 	defer func() { _ = shutdown(context.Background()) }()
 	lib := &library{sets: map[string]*rules.RuleSet{rs.Revision: rs}}
 	w := &watcher{eng: eng, lib: lib, dir: *dir, candDir: *candDir, shares: *sharesFile, live: rs.Revision, lookups: lookups}
+	var svc rules.Service = eng
+	if files != nil {
+		w.files, w.filesDir, w.filesLive, w.filesLookups = files, *storageDir, files.Revision(), fileLookups
+		svc = &rules.Both{Documents: eng, Files: files}
+	}
 	w.reload()
 	if *candWeight >= 0 && w.cand != nil && w.cand.Revision != rs.Revision {
 		eng.Stage("flag", w.cand, rollout.Traffic{Stable: rs.Revision, Weight: *candWeight, Mirror: true})
@@ -198,7 +241,7 @@ func run() error {
 	}
 	go w.run(ctx, *poll)
 
-	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(rules.Handler(eng)), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(rules.Handler(svc)), ReadHeaderTimeout: 5 * time.Second}
 	slog.InfoContext(ctx, "listening", "addr", *addr)
 	defer cancel() // first of the defers, so that nothing holds up the others
 	return drain.Serve(told, srv, grace)
@@ -302,6 +345,13 @@ type watcher struct {
 	cand    *rules.RuleSet
 	lookups *ruledata.Imported // with -imported
 	pointer func()             // re-applies the release pointer, if there is one
+
+	// With -storage-rules: the engine of the rules for files, their directory,
+	// the revision last loaded from it, and what reads their documents.
+	files        *rules.Engine
+	filesDir     string
+	filesLive    string
+	filesLookups *ruledata.Imported
 }
 
 func (w *watcher) router() rules.Router { return rules.Router{Engine: w.eng, Lookup: w.lib.lookup} }
@@ -319,8 +369,14 @@ func (w *watcher) load(dir string) (*rules.RuleSet, error) {
 
 func (w *watcher) reload() {
 	changed := false
-	if rs, err := w.load(w.dir); err != nil {
-		slog.Warn("ruleset rejected, keeping the live one", "err", err)
+	if rs, err := settle(func() (*rules.RuleSet, error) { return w.load(w.dir) }, w.live); err != nil {
+		if w.files != nil {
+			slog.Warn("ruleset for documents rejected, keeping the live one", "flag", "-rules", "dir", w.dir, "err", err)
+		} else {
+			slog.Warn("ruleset rejected, keeping the live one", "err", err)
+		}
+	} else if w.files != nil && forFiles(rs.Manifest) {
+		slog.Warn("ruleset for documents rejected, keeping the live one", "flag", "-rules", "dir", w.dir, "err", "it has rules for files, which go in -storage-rules")
 	} else if rs.Revision != w.live {
 		w.lib.add(rs)
 		w.live = rs.Revision
@@ -340,10 +396,36 @@ func (w *watcher) reload() {
 			slog.Info("candidate ruleset loaded", "revision", rs.Revision)
 		}
 	}
+	if w.files != nil {
+		w.reloadFiles()
+	}
 	// A newly loaded ruleset may be the one a pointer was waiting for.
 	if changed && w.pointer != nil {
 		w.pointer()
 	}
+}
+
+// settlePause is how long settle waits before it loads a changed directory again.
+const settlePause = 10 * time.Millisecond
+
+// settle is load, and once more a moment later when it gives another revision
+// than live, until two loads agree. While a directory is written over, it can
+// hold the new policies beside the old paths.json, and that ruleset is never
+// released.
+func settle(load func() (*rules.RuleSet, error), live string) (*rules.RuleSet, error) {
+	rs, err := load()
+	for range 3 {
+		if err != nil || rs.Revision == live {
+			return rs, err
+		}
+		time.Sleep(settlePause)
+		again, againErr := load()
+		if againErr == nil && again.Revision == rs.Revision {
+			return again, nil
+		}
+		rs, err = again, againErr
+	}
+	return rs, err
 }
 
 func (w *watcher) run(ctx context.Context, every time.Duration) {

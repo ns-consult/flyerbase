@@ -15,8 +15,8 @@ flyerbase-rules -rules files/ -imported -nats nats://localhost:4222 -project dem
 flyerbase-storage -firebase-ruleset files/ -rules http://localhost:8181 -project demo -env dev
 ```
 
-(`flyerbase-storage` needs its [other flags](storage.md) too.) The rules engine serves one ruleset,
-so an app that has imported Firestore rules as well runs a second one for its files.
+(`flyerbase-storage` needs its [other flags](storage.md) too.) An app that has imported Firestore rules as
+well serves both from one rules service: see [Documents and files together](#documents-and-files-together).
 
 ```text
 rules_version = '2';
@@ -226,6 +226,44 @@ while the order's `status` is `draft`.
 - If the commit log answers that it has no stream for the database at all, say because nothing was ever written
   to it or `-project` or `-env` is another one, the rules service logs a warning and each part of a condition that
   looks a document up is a no, `!firestore.exists()` too. The other parts still count, so `x || true` stays a yes.
+
+## Documents and files together
+
+An app with a `firestore.rules` and a `storage.rules` imports each into a directory of its own, and one rules
+service serves both:
+
+```sh
+flyerbase rules import -out documents/ firestore.rules
+flyerbase rules import -out files/ storage.rules
+flyerbase-rules -rules documents/ -imported -storage-rules files/ -nats nats://localhost:4222 -project demo -env dev
+flyerbase-data -firestore-ruleset documents/ -rules http://localhost:8181 ...
+flyerbase-storage -firebase-ruleset files/ -rules http://localhost:8181 -project demo -env dev ...
+```
+
+`flyerbase-data` and `flyerbase-realtime` ask it about documents and `flyerbase-storage` about files, each as
+with a service of its own:
+
+- **The two never mix.** A request of the Storage API, about a `StorageObject` and without a manifest, goes to the
+  rules of `-storage-rules`; every other request, such as one of the Data API, which names the manifest of
+  `documents/`, to those of `-rules`. So no rule of `storage.rules` opens a document, not even `match /{all=**}` or
+  the project's workloads, and no rule of `firestore.rules` opens a file. The same names of functions, collections
+  and folders in both are no problem.
+- Every answer is the one that the ruleset gives when it is served alone, with the documents as they were committed
+  last: a file whose rules look up an order sees the order that the Data API has just written.
+- `-storage-rules` takes a directory that `flyerbase rules import` made of a `storage.rules` file. Another one, such
+  as one of Firestore's rules or a ruleset written by hand, a directory that is missing or empty, and the same
+  directory as `-rules` stop the start with an error that names it. It needs `-nats`, `-project` and `-env`, whose
+  documents `firestore.get()` and `firestore.exists()` read. `-rules` can't have rules for files then.
+- A change in either directory is taken up as for `-rules` alone, by polling or on SIGHUP, without a restart. If one
+  of them can't be loaded any more, both go on as they were, and the log says which it was (`-rules` or
+  `-storage-rules`, and its directory).
+- `/healthz` shows one revision for both, which changes when either ruleset does, and is the same for the same two
+  rulesets wherever they are mounted. Each decision, in the answer and in the [decision log](rules.md#decision-log),
+  names the revision of the ruleset that made it.
+- `GET /access/v1/manifest` serves the manifest of `-rules`. `-shares` adds its permits to `-rules` only.
+- `-storage-rules` together with `-candidate-rules`, `-rules-bundle` or `-candidate-bundle` is an error for now.
+
+Without `-storage-rules` the service works as before.
 
 ## Methods
 
