@@ -1088,6 +1088,44 @@ nothing of those that Flyerbase's [Auth API](../../docs/auth-api.md) gives:
 - `firebase-functions` runs with `FIREBASE_DEBUG_MODE`, as in the Firebase emulator, so
   that it reads the tokens that the program has checked and doesn't check them again.
 
+### Try a whole codebase on your computer
+
+Like `firebase emulators:start`, with Flyerbase behind it. It needs the kit built, your codebase
+with its `node_modules`, and the [`flyerbase` and `flyerbase-emulator`](../../docs/local-stack.md) programs:
+
+```sh
+flyerbase rules import -out rules firestore.rules
+node dist/src/emulate-main.js ../my-app/functions --bucket my-app.appspot.com=uploads -- -firestore-ruleset rules
+```
+
+It starts a program for each function, and says `ready` once all of them answer. What a function prints has
+its name before it. Ctrl-C ends everything.
+
+| What | Where | In the app |
+|---|---|---|
+| Calls | `127.0.0.1:5001` (`--calls`) | `connectFunctionsEmulator(functions, "127.0.0.1", 5001)` |
+| Documents | `127.0.0.1:8080` (`--firestore`) | `connectFirestoreEmulator(db, "127.0.0.1", 8080)` |
+| Files, queues and topics | `http://127.0.0.1:8090` | Flyerbase's own APIs |
+| Sign-in | `http://127.0.0.1:8099` (`--auth`) | [the Auth API](../../docs/local-stack.md#sign-in), not Firebase's |
+
+- What is after `--` goes to `flyerbase-emulator`. It needs a ruleset: an imported one, or your own with
+  `-rules` and `-types`. Files, queues and topics need rules of your own.
+- Documents, files, messages, tasks, schedules and users start their functions, with the filters and tries that
+  they get on a cluster. `getFirestore()` and `event.data.ref` reach these documents.
+  For files, users, tasks and topics, change the imports as on a cluster, such as
+  [for files](#read-and-write-files).
+- It reads `.env`, then `.env.local` (`--environment` for another), and secrets from `.secret.local`.
+  Addresses of a real environment in them, such as `FLYERBASE_FIRESTORE_URL`, don't count here.
+- `FUNCTIONS_EMULATOR` is `true`, as with Firebase's emulator.
+
+What differs from a cluster:
+
+- The rules don't hold for a function's documents: here it is an admin.
+- Each function is a process of its own, and isn't started again when its code changes.
+- Somebody whom `_emulator/signIn` names isn't new to `onCreate` and `onUserCreated`. Somebody who signs in
+  anonymously is.
+- Blocking functions run, but the Auth API asks them only if you set them under `hooks` in an `-auth-config` file.
+
 ### Deploy a whole codebase
 
 `firebase deploy --only functions` finds every function that a codebase exports, with its

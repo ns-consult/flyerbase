@@ -29,7 +29,8 @@ const usage = `usage: node dist/src/codebase-main.js <module or folder> --image 
   --environment NAME   read .env.NAME after .env
   --secret NAME        the Secret with the values of defineSecret (default {codebase}-secrets)
   --bucket FROM=TO     Flyerbase's bucket for one that the code names; can be given again
-  --leave-out EXPORT   no function for this export; can be given again`;
+  --leave-out EXPORT   no function for this export; can be given again
+  --json               write one list in JSON instead of YAML`;
 
 function stop(message: string, err?: unknown): never {
   console.error(message, ...(err === undefined ? [] : [err]));
@@ -45,6 +46,7 @@ const args = (() => {
         archive: { type: "string" }, path: { type: "string" }, "whole-source": { type: "boolean" }, "build-env": { type: "string", multiple: true },
         codebase: { type: "string", default: "default" }, environment: { type: "string" },
         secret: { type: "string" }, bucket: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true },
+        json: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -103,4 +105,4 @@ if (out.refused.length > 0) {
   stop(`nothing is written: ${out.refused.length} of the exports can't be deployed. Leave out what you don't need, with --leave-out`);
 }
 if (out.functions.length === 0) stop("the code exports no functions");
-write(toYAML(out.functions), () => process.exit(0));
+write(values.json ? JSON.stringify(out.functions) : toYAML(out.functions), () => process.exit(0));

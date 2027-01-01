@@ -278,6 +278,8 @@ function can move before its data does.
   `onDocumentDeleted`, `onDocumentWritten` or `onSchedule` of
   `firebase-functions/v2`. It can't make a dry run: switch such a function from
   one side to the other.
+  Before you have a cluster, [try the whole codebase on your
+  computer](../migrate/firebase-bridge/README.md#try-a-whole-codebase-on-your-computer).
 - **Where its writes go.** While Firebase is the system of record for a
   collection, a moved function still writes to Firestore with the Admin SDK.
   When that collection flips in stage 6, set `FLYERBASE_FIRESTORE_URL` on a function that the bridge kit runs, and
