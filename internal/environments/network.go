@@ -102,6 +102,14 @@ func networkPolicies(n Network) map[string]networkingv1.NetworkPolicySpec {
 	for _, cidr := range n.NotInternet {
 		resolver.To = append(resolver.To, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 	}
+	// Cilium, and so GKE's Dataplane V2, matches no pod by its address, and there the
+	// name server is a pod: the cluster's, or the cache on each node.
+	resolver.To = append(resolver.To, networkingv1.NetworkPolicyPeer{
+		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelMetadataName: metav1.NamespaceSystem}},
+		PodSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key: "k8s-app", Operator: metav1.LabelSelectorOpIn, Values: []string{"kube-dns", "node-local-dns"},
+		}}},
+	})
 	for _, port := range []int32{80, 443} {
 		web.Ports = append(web.Ports, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(port))})
 	}
