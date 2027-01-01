@@ -970,11 +970,41 @@ spec:
   `generation` and `timeCreated`. `generation` is Flyerbase's own, a text that isn't a number.
   `timeCreated` is the time of the event if the event names no other. What Flyerbase doesn't
   know, such as `metadata`, is missing.
-- The event brings no bytes. The function still reads the file itself, from wherever its own
-  code looks: with the Admin SDK that is Cloud Storage. To have it read the file from Flyerbase,
-  change that line to the [Storage API](../../docs/storage.md).
-- Name the bucket there, as in `getStorage().bucket(event.data.bucket)`. The app has a default
-  one only if `FIREBASE_CONFIG` names it.
+- The event brings no bytes: the function reads the file itself. With the Admin SDK that is the
+  file in Cloud Storage. [Change one import](#read-and-write-files) to get Flyerbase's.
+
+### Read and write files
+
+Server code that uses `getStorage()` of the Admin SDK reaches Flyerbase's files with the kit's:
+
+```ts
+import { getStorage } from "@flyerbase/firebase-bridge/storage"; // was "firebase-admin/storage"
+
+const bucket = getStorage().bucket(event.data.bucket);
+const [image] = await bucket.file(event.data.name).download();
+await bucket.file(`thumbs/${event.data.name}`).save(await smaller(image), { contentType: "image/webp" });
+```
+
+- It needs `FLYERBASE_STORAGE_URL`, the address of the [Storage API](../../docs/storage.md), and
+  `FLYERBASE_AUTH_URL`. It calls with the function's own token, so your rules have to let the
+  function's Workload `readObject`, `writeObject` and `deleteObject`. Outside a function of
+  Flyerbase, make a `new Storage({ url, token })`.
+- `FLYERBASE_BUCKETS` says which bucket a name of Firebase's is, as in
+  `acme.appspot.com=uploads,acme-media=media`. `codebase-main.js` sets it from `--bucket`.
+  `bucket()` without a name takes `storageBucket` of `FIREBASE_CONFIG`, or else the only one in
+  `FLYERBASE_BUCKETS`.
+- A file has `download`, `save`, `createReadStream`, `createWriteStream`, `exists`, `getMetadata`,
+  `copy`, `move`, `rename`, `delete` and `getSignedUrl`, and a bucket `upload`, `getFiles` and
+  `deleteFiles` with a `prefix`. Errors have a `code`, such as 404.
+- Other options are an error, among them custom metadata, `cacheControl` and `public`: the Storage
+  API doesn't keep them. So are pages of `getFiles`, which always answers all files that the
+  function may read.
+- An upload is one request, and its bytes are in memory until then. The Storage API's `-max-size`
+  says how large it may be.
+- A signed address is for reading and is good for 15 minutes. One that has to last longer is an
+  error. Don't save such an address in a document: save
+  the file's name.
+- A file that a function writes starts the functions of its bucket too, as on Firebase.
 
 ### Call it from your app
 
@@ -1095,7 +1125,7 @@ stays. A webhook's sender needs the new host.
 | `secrets` | `env`, each from its key in the Secret `{codebase}-secrets` (`--secret`): [`flyerbase functions secrets set`](../../docs/functions.md#secrets) saves them there |
 | `serviceAccount` | `serviceAccountName`, the part before the `@` |
 | `invoker` of `onRequest` and `onCall` | `http.public`, unless it names somebody, and `http.name` with the name for callers |
-| the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name, which one with dots or underscores needs), the schedule and its `timeZone` | `trigger` |
+| the document's path and `database`, the bucket (`--bucket acme.appspot.com=uploads` for another name, which one with dots or underscores needs), the schedule and its `timeZone` | `trigger`. `env` tells [`getStorage()`](#read-and-write-files) of the kit the buckets' names |
 | `retry` | without it one try (`delivery.maxDeliver: 1`), as on Firebase; an event that fails is a [dead letter](../../docs/functions.md#dead-letters) then, which you can send again |
 | `retryCount`, `minBackoffSeconds`, `maxBackoffSeconds`, `maxDoublings` of a schedule | `delivery` |
 | `onTaskDispatched` | `trigger.task`, with a queue that has the name of the `Function`: `resizePhoto` takes the tasks of `resize-photo` |
