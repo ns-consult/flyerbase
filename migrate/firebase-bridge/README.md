@@ -1121,7 +1121,9 @@ its name before it. Ctrl-C ends everything.
 What differs from a cluster:
 
 - The rules don't hold for a function's documents: here it is an admin.
-- Each function is a process of its own, and isn't started again when its code changes.
+- Each function is a process of its own. All of them start again when a `.js`, `.mjs`, `.cjs` or `.json` file of the
+  codebase changes, so `tsc --watch` beside it is enough for TypeScript. An event that comes in that
+  moment may fail. For a new function, another trigger or option, or a changed `.env`, start the command again.
 - Somebody whom `_emulator/signIn` names isn't new to `onCreate` and `onUserCreated`. Somebody who signs in
   anonymously is.
 - Blocking functions run, but the Auth API asks them only if you set them under `hooks` in an `-auth-config` file.
