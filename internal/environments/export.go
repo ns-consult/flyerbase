@@ -13,6 +13,7 @@ import (
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/kubernetes"
 )
 
 // ExportAudience is what a caller's service account token must be for.
@@ -28,6 +29,8 @@ const ExportAudience = "flyerbase-export"
 type Exporter struct {
 	Mover
 	Addr string
+	// Kube reads the logs of apps' functions. Without it nobody gets them.
+	Kube kubernetes.Interface
 }
 
 // NeedLeaderElection lets every replica serve.
@@ -80,6 +83,9 @@ func (e *Exporter) handler() http.Handler {
 		}
 	})
 	e.secrets(mux)
+	if e.Kube != nil {
+		e.logs(mux)
+	}
 	return mux
 }
 

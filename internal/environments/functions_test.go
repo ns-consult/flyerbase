@@ -91,6 +91,9 @@ func TestAppFunctionsRender(t *testing.T) {
 		!*c.SecurityContext.ReadOnlyRootFilesystem || *c.SecurityContext.AllowPrivilegeEscalation || c.Image != "kit@sha256:1" {
 		t.Errorf("the pod: %+v", pod)
 	}
+	if d.Spec.Template.Annotations["kubernetes.io/egress-bandwidth"] == "" {
+		t.Error("no cap on what it sends")
+	}
 	for _, r := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory, corev1.ResourceEphemeralStorage} {
 		if q := c.Resources.Limits[r]; q.IsZero() {
 			t.Errorf("no limit for %s", r)

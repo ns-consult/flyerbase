@@ -44,7 +44,11 @@ const (
 	appFunctionsPolicy = "flyerbase-app-functions"
 	// appFunctions names their Deployment, Service and ConfigMap. The front knows it.
 	appFunctions = "flyerbase-app-functions"
-	filesKey     = "files.json.gz"
+	// functionsContainer is the one that runs them.
+	functionsContainer = "functions"
+	// functionsEgress is how fast an app's functions send, in bits a second.
+	functionsEgress = "10M"
+	filesKey        = "files.json.gz"
 )
 
 // checkFunctions refuses functions that can't run here, or not as walled in as
@@ -101,7 +105,7 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 		Containers: []corev1.Container{{
-			Name: "functions", Image: a.FunctionsImage,
+			Name: functionsContainer, Image: a.FunctionsImage,
 			Args:  []string{"dist/src/run-app-main.js", "/functions/" + filesKey},
 			Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}},
 			Env:   list,
@@ -137,8 +141,12 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/name": appFunctions}},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: map[string]string{"flyerbase.dev/files": hex.EncodeToString(sum[:8])}},
-				Spec:       pod,
+				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: map[string]string{
+					"flyerbase.dev/files": hex.EncodeToString(sum[:8]),
+					// Only where the cluster's network knows it. Traffic to the internet costs money.
+					"kubernetes.io/egress-bandwidth": functionsEgress,
+				}},
+				Spec: pod,
 			},
 		},
 	}

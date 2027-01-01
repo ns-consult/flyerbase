@@ -59,6 +59,12 @@ set:
   -data-file FILE     read the value from FILE, - for the standard input. One line break at
                       the end isn't taken as part of it
   -format json        refuse a value that isn't JSON (the default for a FILE that ends in .json)
+For an app on the hosted Flyerbase, in its folder:
+  -hosted             even if there is a flyerbase.yaml here
+  -env beta|prod      only there (default: both)
+  -url URL            another address of it
+set and destroy then wait until somebody of the app's team says yes in the browser. Nobody can read
+a value back there, so access isn't there, and neither is prune.
 destroy, prune:
   -force              don't ask`
 
@@ -83,6 +89,8 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 	kubeContext := fs.String("context", "", "")
 	dataFile := fs.String("data-file", "", "")
 	format := fs.String("format", "", "")
+	hosted := fs.Bool("hosted", false, "")
+	address := fs.String("url", "", "")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -117,6 +125,15 @@ func functionsSecretsCmd(args []string, stdin io.Reader, stdout, stderr io.Write
 	name := ""
 	if len(pos) > 1 {
 		name = pos[1]
+	}
+	own := s.Codebase != "" || s.Namespace != "" || *project != "" || *kubeContext != ""
+	if *hosted || *address != "" || (!own && isCloudFolder(".")) {
+		if own {
+			return errors.New("-project, -namespace, -codebase and -context are for an environment of your own, not for a hosted app")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return (&cloudSecrets{hostedApp(".", *address, stdout), 2 * time.Second}).run(ctx, pos[0], name, *env, func() ([]byte, error) { return s.newValue(name, *dataFile, *format) })
 	}
 	if s.Codebase == "" {
 		app, err := readAppFile("flyerbase.yaml")
@@ -174,18 +191,9 @@ func (s *secretsCmd) set(ctx context.Context, name, file, format string) error {
 	if err := fnsecrets.CheckName(name); err != nil { // before it asks for the value
 		return err
 	}
-	if format == "" && filepath.Ext(file) == ".json" {
-		format = "json"
-	}
-	if format != "" && format != "json" {
-		return fmt.Errorf("-format %s: only json is known", format)
-	}
-	value, err := s.value(name, file)
+	value, err := s.newValue(name, file, format)
 	if err != nil {
 		return err
-	}
-	if format == "json" && !json.Valid(value) {
-		return errors.New("the value isn't JSON")
 	}
 	done, err := s.Set(ctx, name, value)
 	secret := fnsecrets.SecretOf(s.Codebase)
@@ -208,6 +216,21 @@ func (s *secretsCmd) set(ctx context.Context, name, file, format string) error {
 			"  - name: %s\n    valueFrom: {secretKeyRef: {name: %s, key: %s}}", name, secret, name)
 	}
 	return nil
+}
+
+// newValue reads a value and checks it against its format.
+func (s *secretsCmd) newValue(name, file, format string) ([]byte, error) {
+	if format == "" && filepath.Ext(file) == ".json" {
+		format = "json"
+	}
+	if format != "" && format != "json" {
+		return nil, fmt.Errorf("-format %s: only json is known", format)
+	}
+	value, err := s.value(name, file)
+	if err == nil && format == "json" && !json.Valid(value) {
+		err = errors.New("the value isn't JSON")
+	}
+	return value, err
 }
 
 func (s *secretsCmd) terminal() (int, bool) {

@@ -1,0 +1,7 @@
+# Optional, and needs the components export and secrets: the controller gives a dashboard
+# the last lines of an app's functions. The dashboard gets the ClusterRole flyerbase-logs
+# and no right to any pod. The controller gets the right to read the log of every pod,
+# because Kubernetes can't limit it to some, and only asks for those of apps' functions.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [logs.yaml]

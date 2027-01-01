@@ -6,7 +6,7 @@
 // got, changeCard, load, mapHref, render and titleOf from release.js.
 "use strict";
 
-let line = null; // {beta, main, same, waiting, releases, betaAddress}
+let line = null; // {beta, main, same, waiting, releases, betaAddress, secrets, secretsAt}
 // What is about to go online: {commit, on, back, busy, error}, and what came of the last.
 let going = null, went = "";
 
@@ -62,6 +62,8 @@ function outBox() {
     el("p", { text: `${n ? `${n === 1 ? "One finished item is" : n + " finished items are"} on beta` : "Something new is on beta"}, and nobody who uses the app sees ${n > 1 ? "them" : "it"} yet. Try ${n > 1 ? "them" : "it"} there first: beta has data of its own.` }),
     rest.length ? el("details", {}, el("summary", { text: n ? `Also on beta: ${rest.length === 1 ? "one more change" : rest.length + " more changes"}` : "What it is" }),
       el("ul", {}, rest.map((w) => el("li", { text: `${w.title} (${ago(w.at)}${w.task ? ", its item isn't finished" : ""})` })))) : null,
+    (line.secrets || []).length ? el("div", { class: "banner", role: "note" }, `Beta has ${line.secrets.length === 1 ? "a secret" : "secrets"} that the app lacks: ${line.secrets.join(", ")}. What needs ${line.secrets.length === 1 ? "it" : "them"} won't work after a release. `,
+      el("a", { href: line.secretsAt, text: "Set it for the app" })) : null,
     going && !going.back ? sure(`Everything on beta goes to ${app ? app.replace(/^https:\/\//, "") : "the app"} now, for everybody who uses it. You can put the version before back afterwards.`)
       : el("div", { class: "chips" }, try_, el("button", { class: "btn pri", type: "button", disabled: !!(going && going.busy), text: n > 1 ? `Release all ${n}` : "Release it", onclick: () => ask(line.beta, false) })));
 }

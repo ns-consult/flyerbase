@@ -83,6 +83,8 @@ revision rolls out. The API server rejects a Function with both `image` and
 
 ### Secrets
 
+In the folder of an app on the hosted Flyerbase, [set and destroy ask in the browser](deploy.md#to-the-hosted-flyerbase).
+
 `flyerbase functions secrets` keeps the passwords and keys of a codebase's functions, as Firebase's
 command does. `flyerbase functions:secrets:set STRIPE_KEY`, with Firebase's colons, is the same:
 
