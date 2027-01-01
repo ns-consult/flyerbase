@@ -31,8 +31,22 @@ const firebaseMetaLimit = 64 << 10
 const firebaseFraming = 64 << 10
 
 // firebaseUpload takes POST /v0/b/{bucket}/o?name=… with
-// X-Goog-Upload-Protocol: multipart, as uploadBytes and uploadString send it.
+// X-Goog-Upload-Protocol: multipart (uploadBytes and uploadString) or
+// resumable (uploadBytesResumable), and continuations at the returned upload URL.
 func (a *API) firebaseUpload(w http.ResponseWriter, r *http.Request, sdkBucket, bucket string) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		failFirebase(w, http.StatusBadRequest, "The query can't be read.")
+		return
+	}
+	if q.Has("upload_id") {
+		a.firebaseResumableContinue(w, r, sdkBucket, bucket, q)
+		return
+	}
+	if strings.EqualFold(r.Header.Get("X-Goog-Upload-Protocol"), "resumable") {
+		a.firebaseResumableStart(w, r, sdkBucket, bucket)
+		return
+	}
 	name, err := firebaseUploadName(r)
 	if err != nil {
 		failFirebase(w, http.StatusBadRequest, "The file's name isn't valid.")
@@ -43,7 +57,7 @@ func (a *API) firebaseUpload(w http.ResponseWriter, r *http.Request, sdkBucket, 
 		return
 	}
 	if !strings.EqualFold(r.Header.Get("X-Goog-Upload-Protocol"), "multipart") {
-		failFirebase(w, http.StatusBadRequest, "This upload needs X-Goog-Upload-Protocol: multipart.")
+		failFirebase(w, http.StatusBadRequest, "This upload needs X-Goog-Upload-Protocol: multipart or resumable.")
 		return
 	}
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
