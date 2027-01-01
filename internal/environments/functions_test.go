@@ -153,18 +153,26 @@ func TestAppFunctionsRender(t *testing.T) {
 	if p.PolicyTypes[0] != networkingv1.PolicyTypeEgress || len(p.Egress) != 3 {
 		t.Fatalf("%+v", p)
 	}
+	names := false
 	for _, e := range p.Egress {
 		if len(e.To) == 0 || len(e.Ports) == 0 {
 			t.Errorf("a rule without an end: %+v", e)
 		}
 		for _, to := range e.To {
 			if to.NamespaceSelector != nil {
-				t.Errorf("it reaches another namespace: %+v", to)
+				if to.NamespaceSelector.MatchLabels[corev1.LabelMetadataName] != metav1.NamespaceSystem || to.PodSelector == nil || e.Ports[0].Port.IntValue() != 53 || e.Ports[1].Port.IntValue() != 53 || len(e.Ports) != 2 {
+					t.Errorf("it reaches another namespace: %+v", to)
+				}
+				names = true
 			}
 			if to.IPBlock != nil && to.IPBlock.CIDR == "0.0.0.0/0" && len(to.IPBlock.Except) == 0 {
 				t.Error("it reaches the cluster's addresses")
 			}
 		}
+	}
+	// Where a policy's addresses are never those of pods, as in Cilium.
+	if !names {
+		t.Error("it can't reach a name server that is a pod")
 	}
 }
 
