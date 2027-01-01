@@ -79,12 +79,32 @@ traffic that we pay for.
 - No triggers on documents, files or schedules yet. They need the dispatcher in each app, and a way to wake for a schedule.
 - A function that never gives the processor back is restarted after a minute, and the app's other functions with it.
 
+## What attacks found
+
+Two apps on a throwaway k3s cluster in one virtual machine, with gVisor (2027-01-01). Each target was also tried from an
+ordinary pod, which reached it, except those in the other app's namespace, whose own callers reach them.
+
+| From a function | Result |
+|---|---|
+| The other app's services and functions, the shared Postgres server and NATS, the front, the cluster's API, the node's kubelet, link-local addresses such as the cloud's metadata server has, a mail server | no connection |
+| The sign-in of one app at the other's function | 401 |
+| Fill `/tmp` | it wrote 1 GiB in under a second before its limit counted. Now `/tmp` is in memory and ends at 64 MiB |
+| Use up memory, or start processes without end | the pod is stopped at its 256 MiB and starts again. Callers got an empty 200 after 65 seconds, and now get a 504 |
+| A loop without end, 400 calls that are never answered | half a CPU at most; too many calls get a 429 |
+| Print without end | 1.1 GB of logs in 13 seconds, then the pod is stopped |
+
+During all but the first three the other app's function was called twice a second. It always answered, in under 25 ms.
+
+With the packages of Stripe, OpenAI and Zod a new pod answers after 4 to 5 seconds on a machine that is ready, and so does
+an app that slept. It uses 78 MB, gVisor included, and reserves 128 MiB and a twentieth of a CPU.
+
 ## Before it goes live
 
-On a throwaway cluster, with two apps of different teams: reach the other app, its secrets, the
-shared services, the cloud's metadata and the cluster's API from a function; fill memory, disk and
-processes; call without end. Then measure the start of a function, with a machine ready and without,
-and what an app with functions reserves. Nick decides with those results.
+- A cap on the traffic out of a function, and its logs kept out of the cloud's logging, which bills for them.
+- The same attacks on the real cluster, whose network policies and metadata server are other ones, from apps of our own.
+- How long the first call waits when the sandbox nodes are at zero.
+
+Nick decides whether it goes live.
 
 ## Reopen condition
 
