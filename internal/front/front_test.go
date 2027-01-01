@@ -60,6 +60,10 @@ func newCluster(t *testing.T, limits Limits, envs ...client.Object) *cluster {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
 		}
+		if r.URL.Path == "/hang" {
+			<-r.Context().Done()
+			return
+		}
 		if r.URL.Path == "/big" {
 			_, _ = w.Write(make([]byte, 1000))
 			return
@@ -182,6 +186,12 @@ func TestFunctionRoutes(t *testing.T) {
 		if status, body := c.request(t, "GET", tt.host, tt.path, nil); status != 200 || !strings.HasPrefix(body, tt.want) {
 			t.Errorf("%s%s: %d %s, want %s", tt.host, tt.path, status, body, tt.want)
 		}
+	}
+	// One that stopped without a word, as when it used too much memory.
+	defer func(d time.Duration) { functionsTimeout = d }(functionsTimeout)
+	functionsTimeout = 50 * time.Millisecond
+	if status, _ := c.request(t, "GET", "shop.apps.test", "/functions/hang", nil); status != 504 {
+		t.Errorf("no answer from a function: %d, want 504", status)
 	}
 }
 

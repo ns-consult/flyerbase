@@ -123,7 +123,9 @@ func (a *Apps) functions(env *v1alpha1.Environment, auth map[string]any) ([]*uns
 		}},
 		Volumes: []corev1.Volume{
 			{Name: "files", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: appFunctions}}}},
-			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: ptr.To(resource.MustParse("64Mi"))}}},
+			// In memory, which counts as the pod's. On the node's disk the limit is looked at
+			// once in a while, and until then the code could fill it.
+			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: ptr.To(resource.MustParse("64Mi"))}}},
 		},
 	}
 	if a.FunctionRuntime != "" {

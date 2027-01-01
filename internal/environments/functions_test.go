@@ -107,6 +107,9 @@ func TestAppFunctionsRender(t *testing.T) {
 		if v.Secret != nil || v.HostPath != nil || v.Projected != nil {
 			t.Errorf("volume %+v", v)
 		}
+		if v.EmptyDir != nil && (v.EmptyDir.Medium != corev1.StorageMediumMemory || v.EmptyDir.SizeLimit == nil) {
+			t.Errorf("volume %+v can fill the node's disk", v)
+		}
 	}
 
 	// No policy but its own selects the pod for what goes out.

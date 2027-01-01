@@ -53,7 +53,7 @@ async function start(source: Buffer, env: Record<string, string>): Promise<Runni
   for (const s of [child.stdout, child.stderr]) s.on("data", (b: Buffer) => void (log += b.toString()));
   child.once("exit", () => rmSync(dir, { recursive: true, force: true }));
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 1000; i++) {
     if (child.exitCode !== null) throw new Error(`it stopped: ${log}`);
     if (await fetch(`${url}/.healthz`).then((r) => r.ok, () => false)) return { url, log: () => log, child };
     await new Promise((r) => setTimeout(r, 50));
@@ -76,7 +76,7 @@ describe("an app's functions in one process", () => {
     app = await start(pack({ "index.js": code, ".env": "PRICE=5\nPLAN=free\nASK_KEY=of the file", ".env.beta": "PLAN=beta", ".env.prod": "PLAN=no" }), {
       FLYERBASE_ENV: "beta",
       FLYERBASE_ISSUER: issuer, FLYERBASE_AUDIENCE: "fb-shop-prod", FLYERBASE_JWKS_URL: `http://127.0.0.1:${(keys.address() as AddressInfo).port}/`,
-      FLYERBASE_PROJECT: "shop", ASK_KEY: "sk-hush", FLYERBASE_FUNCTION_TIMEOUT_SECONDS: "1",
+      FLYERBASE_PROJECT: "shop", ASK_KEY: "sk-hush",
     });
   });
   after(() => {
@@ -118,8 +118,16 @@ describe("an app's functions in one process", () => {
     assert.match(app.log(), /nightly isn't made with onCall or onRequest/);
   });
 
-  test("one that takes too long gets a 504, and a failed promise stops nobody", async () => {
-    assert.equal((await fetch(`${app.url}/slow`)).status, 504);
+  test("one that takes too long gets a 504", async () => {
+    const short = await start(pack({ "index.js": code }), { FLYERBASE_FUNCTION_TIMEOUT_SECONDS: "1" });
+    try {
+      assert.equal((await fetch(`${short.url}/slow`)).status, 504);
+    } finally {
+      short.child.kill();
+    }
+  });
+
+  test("a failed promise stops nobody", async () => {
     assert.equal(await (await fetch(`${app.url}/leaks`)).text(), "sent");
     assert.equal((await call("whoami")).status, 200);
     assert.match(app.log(), /nobody waits/);

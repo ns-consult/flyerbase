@@ -141,7 +141,7 @@ func service(path string) (host, rest string) {
 const functionsPath = "/functions"
 
 // functionsTimeout is a little more than what the functions' own server gives one.
-const functionsTimeout = 65 * time.Second
+var functionsTimeout = 65 * time.Second
 
 type target struct {
 	host, path string
@@ -180,6 +180,8 @@ func (s *Server) init() {
 				var tooLarge *http.MaxBytesError
 				var dns *net.DNSError
 				switch {
+				case errors.Is(r.Context().Err(), context.DeadlineExceeded): // only functions have one
+					page(w, r, http.StatusGatewayTimeout, "No answer", "This function took too long, or stopped before it answered.", 0)
 				case r.Context().Err() != nil:
 					// The caller has gone.
 				case errors.As(err, &tooLarge):
