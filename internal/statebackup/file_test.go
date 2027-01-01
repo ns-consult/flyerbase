@@ -36,7 +36,7 @@ func TestFile(t *testing.T) {
 
 	app := App{Project: "p", Env: "e", Name: "Ours", Rules: map[string]string{"a.cedar": "permit"}, Types: map[string]string{"items": "Item"}, SigningKey: []byte("key")}
 	var out bytes.Buffer
-	if err := WriteFile(ctx, from, app, &out); err != nil {
+	if err := WriteFile(ctx, &out, Part{from, app}); err != nil {
 		t.Fatal(err)
 	}
 	f, err := OpenFile(bytes.NewReader(out.Bytes()), int64(out.Len()))
@@ -103,5 +103,75 @@ func TestFile(t *testing.T) {
 	_, other := testenv.NATS(t)
 	if err := f.Restore(ctx, other, RestoreOptions{}); err == nil || !strings.Contains(err.Error(), "not a stream of p/z") {
 		t.Errorf("the other environment's streams were restored: %v", err)
+	}
+}
+
+// Others of the project and its code travel in the same file.
+func TestFileWithMore(t *testing.T) {
+	ctx := context.Background()
+	_, js := testenv.NATS(t)
+	_, boardJS := testenv.NATS(t)
+	stream(t, js, jetstream.StreamConfig{Name: "FB_P_E_AUTH", Subjects: []string{"fb.p.e.auth.>"}})
+	stream(t, boardJS, jetstream.StreamConfig{Name: "FB_P_BOARD_AUTH", Subjects: []string{"fb.p.board.auth.>"}})
+	publish(t, boardJS, "fb.p.board.auth.x", []byte("an item"))
+	app, board := Part{js, App{Project: "p", Env: "e"}}, Part{boardJS, App{Project: "p", Env: "board", SigningKey: []byte("k")}}
+
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	if err := w.WriteHeader(&tar.Header{Name: FileCode, Mode: 0o600, Size: 4}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("code"))
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	front := out.Len()
+	if err := WriteFile(ctx, &out, app, board); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenFile(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := io.ReadAll(f.Code()); string(code) != "code" {
+		t.Errorf("the code is %q", code)
+	}
+	if f.App.Env != "e" || len(f.With) != 1 || f.With[0].App.Env != "board" || string(f.With[0].App.SigningKey) != "k" {
+		t.Fatalf("the file has %+v and %+v", f.App, f.With)
+	}
+	_, to := testenv.NATS(t)
+	if err := f.With[0].Restore(ctx, to, RestoreOptions{Replicas: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !same(contents(t, boardJS, "FB_P_BOARD_AUTH"), contents(t, to, "FB_P_BOARD_AUTH")) {
+		t.Error("the board differs")
+	}
+	if _, err := to.Stream(ctx, "FB_P_E_AUTH"); err == nil {
+		t.Error("the app's stream came with the board")
+	}
+
+	if f, err := OpenFile(bytes.NewReader(out.Bytes()[front:]), int64(out.Len()-front)); err != nil || f.Code() != nil {
+		t.Errorf("without code: %v", err)
+	}
+	if _, err := OpenFile(bytes.NewReader(out.Bytes()[:out.Len()-3000]), int64(out.Len()-3000)); err == nil {
+		t.Error("a file that lacks its end was taken")
+	}
+	if err := WriteFile(ctx, io.Discard, app, Part{boardJS, App{Project: "q", Env: "board"}}); err == nil {
+		t.Error("another project's board is in the file")
+	}
+	var moved bytes.Buffer
+	w = tar.NewWriter(&moved)
+	for r := tar.NewReader(bytes.NewReader(out.Bytes())); ; {
+		h, err := r.Next()
+		if err != nil {
+			break
+		}
+		h.Name = strings.Replace(h.Name, "with/board/", "with/other/", 1)
+		_ = w.WriteHeader(h)
+		_, _ = io.Copy(w, r)
+	}
+	_ = w.Close()
+	if _, err := OpenFile(bytes.NewReader(moved.Bytes()), int64(moved.Len())); err == nil || !strings.Contains(err.Error(), "p/board doesn't belong") {
+		t.Errorf("an environment under another's name was taken: %v", err)
 	}
 }

@@ -71,6 +71,27 @@ func TestMove(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Its board, in an environment of its own.
+	board := environment(name, "board")
+	board.Spec.App = appSpec()
+	t.Cleanup(func() { _ = d.drop(context.Background(), "fb-"+name+"-board") })
+	create(t, c, board)
+	if err := m.until(ctx, board, v1alpha1.ConditionInstalled); err != nil {
+		t.Fatal(err)
+	}
+	boardNS, items := "fb-"+board.Name, "FB_"+strings.ToUpper(name)+"_BOARD_AUTH"
+	boardJS, doneBoard, err := m.connect(ctx, boardNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doneBoard()
+	if _, err := boardJS.CreateStream(ctx, jetstream.StreamConfig{Name: items, Subjects: []string{"fb." + name + ".board.auth.>"}, MaxBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := boardJS.Publish(ctx, "fb."+name+".board.auth.item", []byte("Sell shoes")); err != nil {
+		t.Fatal(err)
+	}
+
 	// Who may export, and who may not.
 	create(t, c, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "export"}, Rules: []rbacv1.PolicyRule{
 		{APIGroups: []string{"flyerbase.dev"}, Resources: []string{"environments/export"}, Verbs: []string{"get"}}}})
@@ -90,9 +111,13 @@ func TestMove(t *testing.T) {
 	}
 	srv := httptest.NewServer((&Exporter{Mover: *m}).handler())
 	defer srv.Close()
-	get := func(env, token string) (int, []byte) {
+	getWith := func(env, token, with string) (int, []byte) {
 		t.Helper()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/environments/"+env+"/export", nil)
+		at := srv.URL + "/v1/environments/" + env + "/export"
+		if with != "" {
+			at += "?with=" + with
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, at, nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -107,6 +132,7 @@ func TestMove(t *testing.T) {
 		}
 		return res.StatusCode, b
 	}
+	get := func(env, token string) (int, []byte) { t.Helper(); return getWith(env, token, "") }
 	good := token("mover", "export", ExportAudience)
 	for who, tok := range map[string]string{"nobody": "", "a made-up token": "x.y.z", "one who may only write environments": token("reader", "read", ExportAudience),
 		"a token for another service": token("elsewhere", "export", "other")} {
@@ -117,7 +143,20 @@ func TestMove(t *testing.T) {
 	if code, _ := get("none", good); code != http.StatusNotFound {
 		t.Errorf("no such environment: %d, want 404", code)
 	}
-	code, file := get(env.Name, good)
+	// The right to one environment is none to those that it asks for too.
+	create(t, c, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "one"}, Rules: []rbacv1.PolicyRule{
+		{APIGroups: []string{"flyerbase.dev"}, Resources: []string{"environments/export"}, Verbs: []string{"get"}, ResourceNames: []string{env.Name}}}})
+	one := token("one", "one", ExportAudience)
+	if code, _ := get(env.Name, one); code != http.StatusOK {
+		t.Errorf("its own environment: %d, want 200", code)
+	}
+	if code, _ := getWith(env.Name, one, board.Name); code != http.StatusForbidden {
+		t.Errorf("another environment beside its own: %d, want 403", code)
+	}
+	if code, _ := getWith(env.Name, good, "none"); code != http.StatusNotFound {
+		t.Errorf("no such environment beside it: %d, want 404", code)
+	}
+	code, file := getWith(env.Name, good, board.Name)
 	if code != http.StatusOK {
 		t.Fatalf("export: %d %s", code, file)
 	}
@@ -135,9 +174,23 @@ func TestMove(t *testing.T) {
 	// Another cluster, with an API server and a NATS server of its own.
 	there, url := setup(t, d)
 	to := &Mover{Client: there, NATSURL: url, Say: t.Logf}
+	// The board is there from a first try that failed then, and stays.
+	if _, err := to.start(ctx, f.With[0]); err != nil {
+		t.Fatal(err)
+	}
 	moved, err := to.Import(ctx, f)
 	if err != nil {
 		t.Fatal(err)
+	}
+	theirBoard, done3, err := to.connect(ctx, boardNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done3()
+	if s, err := theirBoard.Stream(ctx, items); err != nil {
+		t.Errorf("the board: %v", err)
+	} else if msg, err := s.GetLastMsgForSubject(ctx, "fb."+name+".board.auth.item"); err != nil || string(msg.Data) != "Sell shoes" {
+		t.Errorf("the board's item is %v, %v", msg, err)
 	}
 	if got := key(there); got != oldKey {
 		t.Error("the app signs with another key, so nobody's sign-in counts there")

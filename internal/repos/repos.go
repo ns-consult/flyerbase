@@ -312,7 +312,8 @@ func (s *Store) Bundle(ctx context.Context, project string, w io.Writer) (bool, 
 	if err != nil || main == "" {
 		return false, err
 	}
-	args := []string{"bundle", "create", "-", mainRef}
+	// With HEAD, a clone has main checked out.
+	args := []string{"bundle", "create", "-", "HEAD", mainRef}
 	if beta != "" {
 		args = append(args, betaRef)
 	}

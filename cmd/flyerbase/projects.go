@@ -39,8 +39,9 @@ const projectsUsage = `usage: flyerbase projects <command> [flags]
   delete <project>  delete a project, or with -env one environment, and all
                     its data
   export <project>  write an environment that has a spec.app to one file: its
-                    data, accounts, rules and page
-  import <file>     start the environment of such a file on this cluster
+                    data, accounts, rules and page, and the project's board
+  import <file>     start what is in such a file on this cluster, and put its
+                    code in a folder
 
 The cluster needs the Environment controller (docs/projects.md). create also
 needs helm.
@@ -63,6 +64,7 @@ create:
   -no-install         make the environment only, for Argo CD to fill
 export, import:
   -o FILE             export: where to (default {project}-{env}.tar)
+  -code DIR           import: where the code goes (default {project})
   -nats-namespace NS  where NATS runs (default nats)
   -nats URL           reach NATS there rather than through a port-forward
 delete:
@@ -94,6 +96,7 @@ func projectsCmd(args []string, stdout io.Writer) error {
 	rules := fl.String("rules", "", "")
 	noInstall := fl.Bool("no-install", false, "")
 	output := fl.String("o", "", "")
+	code := fl.String("code", "", "")
 	natsNamespace := fl.String("nats-namespace", "nats", "")
 	natsURL := fl.String("nats", "", "")
 	var o createOptions
@@ -172,7 +175,7 @@ func projectsCmd(args []string, stdout io.Writer) error {
 		}
 		m := &environments.Mover{Client: c, NATSURL: *natsURL, Say: func(format string, args ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", args...) }}
 		if pos[0] == "import" {
-			return p.importFile(ctx, m, pos[1])
+			return p.importFile(ctx, m, pos[1], *code)
 		}
 		return p.export(ctx, m, pos[1], cmp.Or(*env, "dev"), *output)
 	case "delete":
