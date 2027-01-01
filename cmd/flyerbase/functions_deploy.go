@@ -25,13 +25,14 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dotenv"
+	"github.com/ns-consult/flyerbase/internal/fnsecrets"
 	"github.com/ns-consult/flyerbase/internal/functions"
 	"github.com/ns-consult/flyerbase/internal/localfn"
 )
 
 const (
 	// codebaseLabel names the codebase that a Function was deployed from.
-	codebaseLabel = "flyerbase.dev/codebase"
+	codebaseLabel = fnsecrets.CodebaseLabel
 	// exportAnnotation is the name that a Firebase codebase exports a function
 	// under. migrate/firebase-bridge/src/codebase.ts writes it.
 	exportAnnotation = "flyerbase.dev/export"
@@ -195,7 +196,7 @@ func (d *deployment) unset(ctx context.Context, fns []*v1alpha1.Function) (map[s
 	out := map[string]error{}
 	for _, fn := range fns {
 		for _, e := range fn.Spec.Env {
-			ref := secretRef(e)
+			ref := fnsecrets.Ref(e)
 			if ref == nil || (ref.Optional != nil && *ref.Optional) {
 				continue
 			}
@@ -215,7 +216,7 @@ func (d *deployment) unset(ctx context.Context, fns []*v1alpha1.Function) (map[s
 			}
 			if _, ok := secret.Data[ref.Key]; !ok {
 				err := fmt.Errorf("the Secret %s has no %s", ref.Name, ref.Key)
-				if codebase, ours := strings.CutSuffix(ref.Name, secretsOf("")); ours {
+				if codebase, ours := strings.CutSuffix(ref.Name, fnsecrets.SecretOf("")); ours {
 					err = fmt.Errorf("the secret %s isn't set: flyerbase functions secrets set %s -namespace %s -codebase %s", ref.Key, ref.Key, d.namespace, codebase)
 				}
 				out[fn.Name] = errors.Join(out[fn.Name], err)
