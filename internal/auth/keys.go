@@ -60,6 +60,15 @@ func LoadKeys(dir string) (*KeySet, error) {
 	return ks, nil
 }
 
+// ParseKey is the set of one key that somebody has in memory, such as a Secret's.
+func ParseKey(kid string, pem []byte) (*KeySet, error) {
+	k, err := parseECKey(pem)
+	if err != nil {
+		return nil, fmt.Errorf("auth: key %s: %w", kid, err)
+	}
+	return &KeySet{keys: []jose.JSONWebKey{{Key: k, KeyID: kid, Algorithm: string(Alg), Use: "sig"}}}, nil
+}
+
 func parseECKey(b []byte) (*ecdsa.PrivateKey, error) {
 	blk, _ := pem.Decode(b)
 	if blk == nil {

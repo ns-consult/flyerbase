@@ -70,36 +70,41 @@ func (m *Mover) Export(ctx context.Context, env string, w io.Writer, with ...str
 }
 
 func (m *Mover) part(ctx context.Context, env string) (out statebackup.Part, done func(), err error) {
-	var e v1alpha1.Environment
-	if err := m.Get(ctx, client.ObjectKey{Name: env}, &e); err != nil {
+	if out, err = m.Look(ctx, env); err != nil {
 		return out, nil, err
 	}
+	out.JS, done, err = m.connect(ctx, "fb-"+env)
+	return out, done, err
+}
+
+// Look reads what an environment has beside its streams.
+func (m *Mover) Look(ctx context.Context, env string) (out statebackup.Part, err error) {
+	var e v1alpha1.Environment
+	if err := m.Get(ctx, client.ObjectKey{Name: env}, &e); err != nil {
+		return out, err
+	}
 	if e.Spec.App == nil {
-		return out, nil, ErrNoApp
+		return out, ErrNoApp
 	}
 	if e.Status.Namespace == "" {
-		return out, nil, fmt.Errorf("environment %s isn't ready", env)
+		return out, fmt.Errorf("environment %s isn't ready", env)
 	}
 	var p v1alpha1.Project
 	if err := m.Get(ctx, client.ObjectKey{Name: e.Spec.Project}, &p); err != nil {
-		return out, nil, err
+		return out, err
 	}
 	var key corev1.Secret
 	if err := m.Get(ctx, client.ObjectKey{Namespace: e.Status.Namespace, Name: SigningKeySecret}, &key); err != nil {
-		return out, nil, err
+		return out, err
 	}
 	store := fnsecrets.Store{Client: m.Client, Namespace: e.Status.Namespace, Codebase: AppCodebase}
 	secrets, err := store.Read(ctx)
 	if err != nil && !apierrors.IsForbidden(err) { // without deploy/environments/secrets there are none
-		return out, nil, err
+		return out, err
 	}
-	js, done, err := m.connect(ctx, e.Status.Namespace)
-	if err != nil {
-		return out, nil, err
-	}
-	return statebackup.Part{JS: js, App: statebackup.App{Project: e.Spec.Project, Env: e.Spec.Environment, Name: p.Spec.DisplayName,
+	return statebackup.Part{App: statebackup.App{Project: e.Spec.Project, Env: e.Spec.Environment, Name: p.Spec.DisplayName,
 		Rules: e.Spec.App.Rules, Types: e.Spec.App.Types, Indexes: e.Spec.App.Indexes, Functions: e.Spec.App.Functions,
-		Secrets: slices.Sorted(maps.Keys(secrets.Data)), SigningKey: key.Data["key.pem"]}}, done, nil
+		Secrets: slices.Sorted(maps.Keys(secrets.Data)), SigningKey: key.Data["key.pem"]}}, nil
 }
 
 // errRuns means that an environment with an app is there already.

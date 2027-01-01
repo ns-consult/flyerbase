@@ -42,6 +42,11 @@ const projectsUsage = `usage: flyerbase projects <command> [flags]
                     data, accounts, rules and page, and the project's board
   import <file>     start what is in such a file on this cluster, and put its
                     code in a folder
+  open <project>    the pages of the project's board here, in your browser:
+                    its roadmap, agents and releases
+  join <project> <tool>
+                    a folder for an agent, such as claude-code, that works on
+                    the project while it is open
 
 The cluster needs the Environment controller (docs/projects.md). create also
 needs helm.
@@ -65,6 +70,13 @@ create:
 export, import:
   -o FILE             export: where to (default {project}-{env}.tar)
   -code DIR           import: where the code goes (default {project})
+open, join:
+  -env NAME           open: the environment that people use (default prod)
+  -port N             open: where it answers, on this computer only
+                      (default 4519)
+  -code DIR           where the code is (default {project})
+  -o DIR              join: the new folder (default {project}-{tool})
+export, import, open:
   -nats-namespace NS  where NATS runs (default nats)
   -nats URL           reach NATS there rather than through a port-forward
 delete:
@@ -99,6 +111,7 @@ func projectsCmd(args []string, stdout io.Writer) error {
 	code := fl.String("code", "", "")
 	natsNamespace := fl.String("nats-namespace", "nats", "")
 	natsURL := fl.String("nats", "", "")
+	port := fl.Int("port", openPort, "")
 	var o createOptions
 	fl.Var(&o.files, "f", "")
 	fl.Var(&o.sets, "set", "")
@@ -130,8 +143,17 @@ func projectsCmd(args []string, stdout io.Writer) error {
 		args = fl.Args()[1:]
 	}
 	wrong := func() error { fl.Usage(); return errors.New("missing or wrong arguments") }
-	if len(pos) == 0 || (pos[0] == "list") != (len(pos) == 1) || len(pos) > 2 {
+	want := 2
+	if len(pos) > 0 && pos[0] == "list" {
+		want = 1
+	} else if len(pos) > 0 && pos[0] == "join" {
+		want = 3
+	}
+	if len(pos) != want {
 		return wrong()
+	}
+	if pos[0] == "join" {
+		return join(context.Background(), pos[1], pos[2], *code, *output, stdout)
 	}
 
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
@@ -167,13 +189,19 @@ func projectsCmd(args []string, stdout io.Writer) error {
 		return p.create(ctx, o)
 	case "list":
 		return p.list(ctx)
-	case "export", "import":
+	case "export", "import", "open":
+		if pos[0] == "open" { // it has no end
+			ctx = context.Background()
+		}
 		if *natsURL == "" {
 			if *natsURL, err = forwardNATS(ctx, cfg, c, *natsNamespace); err != nil {
 				return err
 			}
 		}
 		m := &environments.Mover{Client: c, NATSURL: *natsURL, Say: func(format string, args ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", args...) }}
+		if pos[0] == "open" {
+			return p.open(ctx, cfg, m, pos[1], cmp.Or(*env, "prod"), *code, *port)
+		}
 		if pos[0] == "import" {
 			return p.importFile(ctx, m, pos[1], *code)
 		}

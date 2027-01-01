@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -125,54 +126,97 @@ func unpackCode(ctx context.Context, bundle io.Reader, dir string) error {
 
 // forwardNATS makes the cluster's NATS reachable from here until ctx ends.
 func forwardNATS(ctx context.Context, cfg *rest.Config, c client.Client, namespace string) (string, error) {
-	var pods corev1.PodList
-	if err := c.List(ctx, &pods, client.InNamespace(namespace), client.MatchingLabels{"app.kubernetes.io/name": "nats", "app.kubernetes.io/component": "nats"}); err != nil {
-		return "", err
-	}
-	name := ""
-	for _, pod := range pods.Items {
-		if pod.Status.Phase == corev1.PodRunning {
-			name = pod.Name
-		}
-	}
-	if name == "" {
+	port, err := forwardRunning(ctx, cfg, c, namespace, client.MatchingLabels{"app.kubernetes.io/name": "nats", "app.kubernetes.io/component": "nats"}, 4222)
+	if errors.Is(err, errNoPod) {
 		return "", fmt.Errorf("no NATS pod runs in namespace %s (-nats-namespace)", namespace)
-	}
-	port, err := forwardPod(ctx, cfg, namespace, name, 4222)
-	if err != nil {
+	} else if err != nil {
 		return "", fmt.Errorf("port-forward to NATS: %w", err)
 	}
 	return fmt.Sprintf("nats://127.0.0.1:%d", port), nil
 }
 
-// forwardPod makes a pod's port reachable from here until ctx ends, at the port it gives.
-func forwardPod(ctx context.Context, cfg *rest.Config, namespace, pod string, port int) (uint16, error) {
-	set, err := kubernetes.NewForConfig(cfg)
+var errNoPod = errors.New("no pod runs")
+
+// forwardRunning makes the port of a running pod with these labels reachable from here
+// until ctx ends. When the pod goes, another one takes its place at the same address.
+func forwardRunning(ctx context.Context, cfg *rest.Config, c client.Client, namespace string, labels client.MatchingLabels, port int) (uint16, error) {
+	start := func(local uint16) (uint16, <-chan struct{}, error) {
+		var pods corev1.PodList
+		if err := c.List(ctx, &pods, client.InNamespace(namespace), labels); err != nil {
+			return 0, nil, err
+		}
+		for _, pod := range pods.Items {
+			if pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil {
+				return forwardPodAt(ctx, cfg, namespace, pod.Name, local, port)
+			}
+		}
+		return 0, nil, errNoPod
+	}
+	local, ended, err := start(0)
 	if err != nil {
 		return 0, err
 	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ended:
+			}
+			for {
+				if _, ended, err = start(local); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		}
+	}()
+	return local, nil
+}
+
+// forwardPod makes a pod's port reachable from here until ctx ends, at the port it gives.
+func forwardPod(ctx context.Context, cfg *rest.Config, namespace, pod string, port int) (uint16, error) {
+	local, _, err := forwardPodAt(ctx, cfg, namespace, pod, 0, port)
+	return local, err
+}
+
+// forwardPodAt is forwardPod with a local port, or 0 for any. The channel closes once
+// the connection to the pod is lost.
+func forwardPodAt(ctx context.Context, cfg *rest.Config, namespace, pod string, at uint16, port int) (local uint16, ended <-chan struct{}, err error) {
+	set, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return 0, nil, err
+	}
 	transport, upgrader, err := spdy.RoundTripperFor(cfg)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	url := set.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("portforward").URL()
 	ready, failed := make(chan struct{}), make(chan error, 1)
 	fw, err := portforward.NewOnAddresses(spdy.NewDialer(upgrader, &http.Client{Transport: transport}, http.MethodPost, url),
-		[]string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", port)}, ctx.Done(), ready, io.Discard, io.Discard)
+		[]string{"127.0.0.1"}, []string{fmt.Sprintf("%d:%d", at, port)}, ctx.Done(), ready, io.Discard, io.Discard)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	go func() { failed <- fw.ForwardPorts() }()
+	lost := make(chan struct{})
+	go func() {
+		defer close(lost)
+		failed <- fw.ForwardPorts()
+	}()
 	select {
 	case <-ready:
 	case err := <-failed:
-		return 0, err
+		return 0, nil, err
 	case <-ctx.Done():
-		return 0, ctx.Err()
+		return 0, nil, ctx.Err()
 	}
 	ports, err := fw.GetPorts()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return ports[0].Local, nil
+	return ports[0].Local, lost, nil
 }

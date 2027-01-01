@@ -38,12 +38,14 @@ import (
 )
 
 const deployUsage = `usage: flyerbase deploy -project P -env E [flags] [FILE]
-       flyerbase deploy [-hosted] [-pull] [-url URL]
+       flyerbase deploy [-hosted] [-pull] [-done ITEM -note TEXT] [-url URL]
 
 The second form is for an app on the hosted Flyerbase (` + cloudURL + `). In the
 folder that you got there, flyerbase deploy is enough. It puts app/ and rules/ on the
 app's beta, together with what others changed, whose changes come into the folder.
--pull only does the latter. The app's key is in .flyerbase/key or $FLYERBASE_KEY. The
+-pull only does the latter. -done finishes an item of the app's roadmap with it, and
+-note says what is new. The same works for an app of your own that flyerbase projects
+open has open, in a folder that flyerbase projects join made. The app's key is in .flyerbase/key or $FLYERBASE_KEY. The
 rest is about an environment of your own.
 
 Takes an app to an environment: its indexes, rules, functions and sites, in that
@@ -169,6 +171,8 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 	remote := addRemoteFlags(fs)
 	hosted := fs.Bool("hosted", false, "")
 	pull := fs.Bool("pull", false, "")
+	done := fs.String("done", "", "")
+	note := fs.String("note", "", "")
 	file := ""
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -187,18 +191,21 @@ func deployCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	if *hosted || *pull || (len(given) == 0 && file == "" && isCloudFolder(".")) {
+	if *hosted || *pull || *done != "" || *note != "" || (len(given) == 0 && file == "" && isCloudFolder(".")) {
 		for name := range given {
-			if name != "hosted" && name != "pull" && name != "url" {
+			if !slices.Contains([]string{"hosted", "pull", "done", "note", "url"}, name) {
 				return fmt.Errorf("-%s is for an environment of your own, not for a hosted app", name)
 			}
+		}
+		if (*note != "" && *done == "") || (*pull && *done != "") {
+			return errors.New("-note goes with -done, and -done not with -pull")
 		}
 		if file != "" {
 			return errors.New("a hosted app is the folder that you are in: want no file")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return toCloud(ctx, ".", fs.Lookup("url").Value.String(), *pull, stdout)
+		return toCloud(ctx, ".", fs.Lookup("url").Value.String(), *pull, *done, *note, stdout)
 	}
 	if a.project == "" || a.env == "" {
 		fs.Usage()

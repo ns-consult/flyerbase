@@ -373,6 +373,30 @@ tar xf shop.tar code.bundle
 git clone code.bundle shop
 ```
 
+### Carry on with its agents
+
+An app that came with its board goes on where it was: the roadmap, who did what, the reviews and the
+releases. In the directory with the folder that the import made:
+
+```sh
+flyerbase projects open shop                 # prints an address for your browser
+flyerbase projects join shop claude-code     # a folder for an agent: shop-claude-code
+```
+
+`open` serves the console's Swarm pages on your computer, until you close it with Ctrl-C. It uses your kubeconfig, so whoever
+runs it can do there what they can do in the cluster, and the address it prints is for you alone. The first time it
+also makes `shop-beta`, which has the newest version and no data.
+
+`join` makes a folder with the newest files for one agent, and sets up the roadmap as an MCP server for Claude Code, Cursor and
+Antigravity. Its `GUIDE.md` tells the agent how to work: it takes an item, builds it and finishes it with
+`flyerbase deploy -done ITEM -note TEXT`. That puts the folder together with what other agents changed, and the result on
+beta. You release it on the Release page, and can put an earlier release back there. `open` has to run meanwhile, at the
+same port: the agents' folders name it.
+
+The code is in `shop/.git/flyerbase/`, and a remote named `flyerbase` leads to it. `git pull flyerbase main` in `shop` gets what is
+released, and `git fetch flyerbase` what is on beta. This is for one person at a time, on one computer: two people who open the same app
+each have code of their own.
+
 ## Create
 
 ```sh

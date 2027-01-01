@@ -1329,6 +1329,10 @@ func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Calle
 	}
 	then := fmt.Sprintf("%s%s Hand in with a pull request%s whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
 		from, KeepLease, on, problemID, l.Task)
+	if b.Untested {
+		// Whoever runs such a problem says how changes come in, and the desk doesn't know.
+		then = "Start from the newest files. An item goes back to the others when the desk hears nothing from you for a while: desk_heartbeat keeps it, with a few words on what you do. Finish it in the way that you were told for this project. If you can't finish, call desk_release."
+	}
 	out := NextOut{Lease: l, Brief: b.Render(), Then: then, Branch: b.Branch}
 	if in.Files {
 		out.Files = b.SpecFiles()
