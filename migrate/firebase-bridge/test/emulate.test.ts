@@ -80,7 +80,7 @@ describe("a whole codebase beside the emulator", { skip: pg && process.env.FLYER
       process.execPath,
       [program, app, "--bucket", "acme.appspot.com=uploads", "--calls", "127.0.0.1:0", "--auth", "127.0.0.1:0", "--firestore", firestore, "--",
         "-addr", "127.0.0.1:0", "-pg", pg!, "-rules", rules, "-types", "orders=Doc,seen=Doc", "-project", "shop"],
-      { env: { ...process.env, TMPDIR: tmp }, stdio: ["ignore", "pipe", "pipe"] },
+      { env: { ...process.env, TMPDIR: tmp, FIRESTORE_EMULATOR_HOST: "127.0.0.1:1" }, stdio: ["ignore", "pipe", "pipe"] },
     );
     for (const s of [child.stdout!, child.stderr!]) s.on("data", (d) => (out += String(d)));
     const ended = once(child, "exit").then(() => assert.fail(out));

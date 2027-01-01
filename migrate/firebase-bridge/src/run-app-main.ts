@@ -8,6 +8,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { useFlyerbaseFirestore } from "./app-firestore.js";
 import { entryOf, unpack } from "./app-files.js";
 import { loadApp } from "./load-app.js";
 import { appServer } from "./run-app.js";
@@ -27,6 +28,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), "app-"));
   // The platform's variables and the app's secrets win over the files.
   for (const [k, v] of Object.entries(unpack(readFileSync(path), dir, process.env.FLYERBASE_ENV))) process.env[k] ??= v;
+  useFlyerbaseFirestore(entryOf(dir));
   app = await loadApp(entryOf(dir));
 } catch (err) {
   broken = "it doesn't load";

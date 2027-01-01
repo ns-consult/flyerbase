@@ -5,6 +5,7 @@
 // It listens on $PORT (Knative sets it; default 8080). A function in a group has
 // its name as admin.webhook. See README.md, "Deploy a whole codebase".
 
+import { useFlyerbaseFirestore } from "./app-firestore.js";
 import { exportedFunctions } from "./codebase.js";
 import { loadApp, moduleFile } from "./load-app.js";
 import { requestFunction, requestServer } from "./run-request.js";
@@ -19,7 +20,9 @@ if (!path || !name) stop("usage: node dist/src/run-request-main.js <module> <exp
 process.env.FUNCTION_TARGET ||= name;
 let app: Record<string, unknown>;
 try {
-  app = await loadApp(moduleFile(path));
+  const file = moduleFile(path);
+  useFlyerbaseFirestore(file);
+  app = await loadApp(file);
 } catch (err) {
   stop(`can't load the module ${path}:`, err);
 }

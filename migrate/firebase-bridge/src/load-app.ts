@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { useFlyerbaseFirestore } from "./app-firestore.js";
 import { configWithBucket } from "./firebase-config.js";
 import { settleParams } from "./params.js";
 
@@ -18,7 +17,6 @@ export function moduleFile(path: string): string {
 export async function loadApp(file: string): Promise<Record<string, unknown>> {
   process.env.GCLOUD_PROJECT ||= process.env.GOOGLE_CLOUD_PROJECT || process.env.FLYERBASE_PROJECT || "";
   if (!process.env.GCLOUD_PROJECT) delete process.env.GCLOUD_PROJECT;
-  useFlyerbaseFirestore(file);
   const before = process.env.FIREBASE_CONFIG;
   const config = configWithBucket(process.env);
   if (config) process.env.FIREBASE_CONFIG = config;
