@@ -21,6 +21,8 @@ type Rule struct {
 	Origins []string
 	// Methods and Headers are those that the service takes.
 	Methods, Headers []string
+	// Expose are response headers a browser may read, in addition to ETag and Retry-After.
+	Expose []string
 }
 
 // Parse reads a comma-separated list of origins. The error for one that no
@@ -98,6 +100,10 @@ func (c Rule) Handler(next http.Handler) http.Handler {
 		return next
 	}
 	methods, headers := strings.Join(c.Methods, ", "), strings.Join(c.Headers, ", ")
+	exposeList := make([]string, 0, 2+len(c.Expose))
+	exposeList = append(exposeList, "ETag", "Retry-After")
+	exposeList = append(exposeList, c.Expose...)
+	expose := strings.Join(exposeList, ", ")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Add("Vary", "Origin")
@@ -105,7 +111,7 @@ func (c Rule) Handler(next http.Handler) http.Handler {
 		allowed := len(sent) == 1 && slices.Contains(c.Origins, sent[0])
 		if allowed {
 			h.Set("Access-Control-Allow-Origin", sent[0])
-			h.Set("Access-Control-Expose-Headers", "ETag, Retry-After")
+			h.Set("Access-Control-Expose-Headers", expose)
 		}
 		if r.Method != http.MethodOptions || len(sent) == 0 || r.Header.Get("Access-Control-Request-Method") == "" {
 			next.ServeHTTP(w, r)
