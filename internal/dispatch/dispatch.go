@@ -65,6 +65,9 @@ type Trigger struct {
 	// Fields, if set, delivers a document's event only if one of these fields
 	// is different after it, by their paths, such as address.city.
 	Fields []string
+	// Path, if set, delivers a document's event only if its path fits, for a
+	// pattern that Filter can't say (subject.DocumentFilter).
+	Path string
 	// URL is the function's address.
 	URL string
 	// MaxDeliver is the attempts before dead-lettering. Default 5.
@@ -351,7 +354,7 @@ func (d *Dispatcher) Stop() {
 }
 
 func equal(a, b Trigger) bool {
-	return a.Base == b.Base && a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && slices.Equal(a.Fields, b.Fields) && a.URL == b.URL &&
+	return a.Base == b.Base && a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && slices.Equal(a.Fields, b.Fields) && a.Path == b.Path && a.URL == b.URL &&
 		a.MaxDeliver == b.MaxDeliver && slices.Equal(a.Backoff, b.Backoff) && a.Timeout == b.Timeout &&
 		a.RetryAfterMax == b.RetryAfterMax && a.Concurrency == b.Concurrency &&
 		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt) &&

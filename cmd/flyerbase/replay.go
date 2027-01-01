@@ -170,11 +170,11 @@ func replayTrigger(file, name, document string, scope subject.Scope, stream, fil
 		}
 		return dispatch.Trigger{}, fmt.Errorf("no trigger %q in %s", name, file)
 	case document != "":
-		f, err := scope.DocumentPattern(document)
+		f, glob, err := scope.DocumentFilter(document)
 		if err != nil {
 			return dispatch.Trigger{}, err
 		}
-		return dispatch.Trigger{Name: document, Stream: scope.Stream(), Filter: f}, nil
+		return dispatch.Trigger{Name: document, Stream: scope.Stream(), Filter: f, Path: glob}, nil
 	case stream != "" && filter != "":
 		return dispatch.Trigger{Name: filter, Stream: stream, Filter: filter}, nil
 	}

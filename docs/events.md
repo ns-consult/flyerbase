@@ -224,7 +224,8 @@ fb.{project}.{env}.topic.{name}
   and never changes.
 - Path patterns compile to subject filters. `posts/{id}` becomes `...doc.posts.*`,
   `posts/{id}/comments/{cid}` becomes `...doc.posts.*.comments.*`, and
-  `posts/{rest=**}` becomes `...doc.posts.>`.
+  `posts/{rest=**}` becomes `...doc.posts.>`. For
+  [patterns that a filter can't say](functions.md#triggers) the dispatcher checks the path too.
 - Object names are split into one token per segment, not encoded as a single
   token as the spec first said. That lets a storage trigger on `flyers/**` be the
   filter `...obj.flyers.>`.

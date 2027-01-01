@@ -35,7 +35,7 @@ func (d *Dispatcher) applyResends(ctx context.Context, triggers map[string]Trigg
 		t.Name, t.Base = t.base(), ""
 		// Of a shard's settings only the source differs, and that is not used.
 		t.Stream, t.Filter = d.DeadLetterStream, d.DeadLetterPrefix+"."+t.Name+"."+tokenResend+".*"
-		t.Types, t.Fields, t.StartAt, t.Schedule, t.Queue = nil, nil, time.Time{}, nil, ""
+		t.Types, t.Fields, t.Path, t.StartAt, t.Schedule, t.Queue = nil, nil, "", time.Time{}, nil, ""
 		want[t.Name] = t
 	}
 	for name, r := range d.resends {

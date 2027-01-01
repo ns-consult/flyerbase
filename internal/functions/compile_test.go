@@ -22,6 +22,8 @@ func TestCompile(t *testing.T) {
 				Types: []string{event.DocumentDeleted, event.DocumentErased}}},
 		{"document, other database, recursive", v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Database: "audit", Path: "users/{uid}/{rest=**}"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_DB_AUDIT", Filter: "fb.demo.dev.db.audit.doc.users.*.>"}},
+		{"document, any depth", v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Path: "{path=**}/comments/{id}"}},
+			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_DB_DEFAULT", Filter: "fb.demo.dev.db.default.doc.>", Path: "**/comments/*"}},
 		{"storage prefix", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users/"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.users.>", Types: []string{event.ObjectFinalized}}},
 		{"storage, escaped prefix", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "flyers.2026"}},
@@ -57,7 +59,7 @@ func TestCompile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Stream != c.want.Stream || got.Filter != c.want.Filter || !slices.Equal(got.Types, c.want.Types) {
+			if got.Stream != c.want.Stream || got.Filter != c.want.Filter || got.Path != c.want.Path || !slices.Equal(got.Types, c.want.Types) {
 				t.Fatalf("got %+v, want %+v", *got, c.want)
 			}
 		})
@@ -69,6 +71,7 @@ func TestCompile(t *testing.T) {
 		{Storage: &v1alpha1.StorageTrigger{Bucket: "b", Prefix: "a/../b"}},
 		{Storage: &v1alpha1.StorageTrigger{Bucket: "b", On: []v1alpha1.ObjectOp{"created"}}},
 		{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"renamed"}}},
+		{Document: &v1alpha1.DocumentTrigger{Path: "{a=**}/events/{b=**}"}},
 		{Schedule: &v1alpha1.ScheduleTrigger{Every: "100ms"}},
 		{Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily", TimeZone: "Nowhere/Land"}},
 		{Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}},

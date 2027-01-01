@@ -347,7 +347,7 @@ type ScheduleTrigger struct {
 }
 
 // DocumentTrigger fires on document writes matching a path pattern such as
-// posts/{id} or users/{uid}/{rest=**}.
+// posts/{id}, users/{uid}/{rest=**}, users/{uid=a*} or {path=**}/comments/{id}.
 type DocumentTrigger struct {
 	// +kubebuilder:default=default
 	// +optional
@@ -466,6 +466,10 @@ type CompiledTrigger struct {
 	// event for the function to get it.
 	// +optional
 	Fields []string `json:"fields,omitempty"`
+	// Path is what the document's path has to fit as well, for a pattern that
+	// Filter can't say, such as users/a* or **/comments/*.
+	// +optional
+	Path string `json:"path,omitempty"`
 	// Schedule is set for a scheduled trigger; the dispatcher keeps the
 	// schedule that fires it.
 	// +optional

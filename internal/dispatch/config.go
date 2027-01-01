@@ -17,7 +17,10 @@ type FileTrigger struct {
 	Types  []string `json:"types,omitempty"`
 	// Fields delivers a document's event only if one of these is different
 	// after it.
-	Fields        []string `json:"fields,omitempty"`
+	Fields []string `json:"fields,omitempty"`
+	// Path is what a document's path has to fit besides the filter, such as
+	// users/a* or **/comments/*.
+	Path          string   `json:"path,omitempty"`
 	URL           string   `json:"url"`
 	MaxDeliver    int      `json:"maxDeliver,omitempty"`
 	Backoff       []string `json:"backoff,omitempty"`
@@ -48,7 +51,7 @@ func ParseConfig(raw []byte) ([]Trigger, error) {
 	}
 	out := make([]Trigger, 0, len(cfg.Triggers))
 	for _, ft := range cfg.Triggers {
-		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, Fields: ft.Fields, URL: ft.URL,
+		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, Fields: ft.Fields, Path: ft.Path, URL: ft.URL,
 			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered,
 			Schedule: ft.Schedule, Queue: ft.Queue, RateLimit: ft.RateLimit}
 		if ft.StartAt != nil {

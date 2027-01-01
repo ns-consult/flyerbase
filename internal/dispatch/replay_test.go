@@ -108,6 +108,13 @@ func TestReplaySliceAndLimit(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 
+	// A path that the filter can't say holds for a replay too.
+	odd := tr
+	odd.Path = "posts/*5"
+	if rep, err = (Replay{JS: f.js, Trigger: odd, StableURL: stable.URL, CandidateURL: cand.URL}).Run(context.Background()); err != nil || rep.Events != 1 || rep.FirstSeq != 6 {
+		t.Fatalf("replay of posts/*5: %+v, %v", rep, err)
+	}
+
 	// A type filter that nothing matches replays nothing, and says so.
 	tr.Types = []string{event.DocumentDeleted}
 	rep, err = Replay{JS: f.js, Trigger: tr, StableURL: stable.URL, CandidateURL: cand.URL}.Run(context.Background())
@@ -201,6 +208,12 @@ func TestReplayFromArchive(t *testing.T) {
 	}
 	if len(seen) != 5 || seen[0] != "documents/posts/a0" || seen[4] != "documents/posts/a4" {
 		t.Fatalf("stable saw %v", seen)
+	}
+
+	odd := r
+	odd.Trigger.Path = "posts/*3"
+	if rep, err = odd.Run(context.Background()); err != nil || rep.Events != 1 || rep.FirstSeq != 7 {
+		t.Fatalf("replay of posts/*3: %+v, %v", rep, err)
 	}
 
 	// From sequence 4 (users/u1), two events: posts/a2 and posts/a3.
