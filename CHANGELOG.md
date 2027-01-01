@@ -229,6 +229,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The data service no longer hangs when its start fails: an index build that waited for an
   old session kept the process there, neither serving nor starting again, and `helm upgrade`
   ran into its time limit. A lost answer of NATS no longer ends a service's start at all.
+- `flyerbase-emulator` starts a function and its own Postgres at a port that other programs don't
+  get by chance. Before, one could take it first, and the function never heard of an event.
 - Reading the history of a flag set, a site or a user's messages right after a change could fail
   on a NATS cluster with "no responders". It is read again now.
 - After an upgrade, documents are written to the projection while missing indexes are built.

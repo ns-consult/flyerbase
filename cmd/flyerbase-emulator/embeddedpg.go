@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,12 +17,10 @@ import (
 // dataDir set, the database files live in dataDir/postgres and survive
 // restarts; otherwise they go in a temporary directory.
 func startPostgres(dataDir string) (url string, stop func(), err error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := freePort()
 	if err != nil {
 		return "", nil, err
 	}
-	port := uint32(l.Addr().(*net.TCPAddr).Port)
-	_ = l.Close()
 
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -40,7 +37,7 @@ func startPostgres(dataDir string) (url string, stop func(), err error) {
 	}
 	cfg := embeddedpostgres.DefaultConfig().
 		Version(embeddedpostgres.V16).
-		Port(port).
+		Port(uint32(port)). //nolint:gosec // a port
 		Database("flyerbase").
 		CachePath(cache).
 		RuntimePath(filepath.Join(run, "runtime")).
