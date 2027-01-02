@@ -29,6 +29,8 @@ function vectorSpecs(): string {
 export interface EmulatorOptions {
   /** Commit log shards of the database (ADR-0013); default 1. */
   shards?: number;
+  /** Rules under which the role "test" may do anything with `table`, whatever the fields are. */
+  anyFields?: boolean;
 }
 
 export async function startEmulator(opts: EmulatorOptions = {}): Promise<Emulator> {
@@ -39,9 +41,9 @@ export async function startEmulator(opts: EmulatorOptions = {}): Promise<Emulato
     "-pg",
     pg!,
     "-rules",
-    path.join(repo, "internal/rules/testdata/ruleset"),
+    path.join(repo, opts.anyFields ? "sdk/web-firestore/test/rules" : "internal/rules/testdata/ruleset"),
     "-types",
-    "posts=Post",
+    opts.anyFields ? "posts=Post,table=Row" : "posts=Post",
     // Every Data API exchange is checked against the OpenAPI document
     // (issue #151); mismatches() lists the ones that did not match.
     "-check-openapi",
@@ -77,6 +79,6 @@ export async function startEmulator(opts: EmulatorOptions = {}): Promise<Emulato
 }
 
 /** A bare base64url claims payload, which the emulator accepts as a token. */
-export function token(sub: string): string {
-  return Buffer.from(JSON.stringify({ sub })).toString("base64url");
+export function token(sub: string, claims: Record<string, unknown> = {}): string {
+  return Buffer.from(JSON.stringify({ sub, ...claims })).toString("base64url");
 }
