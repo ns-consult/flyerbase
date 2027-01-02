@@ -13,6 +13,7 @@ import { canonicalJSON, normTime, readCurrent } from "./mirror.js";
 import { parityCollection } from "./parity.js";
 import { pool } from "./pool.js";
 import {
+  isFolderMarker,
   isReturned,
   md5,
   objectRecordPath,
@@ -256,7 +257,7 @@ export async function storageReturn(opts: StorageReturnOptions): Promise<Storage
     const names = new Set<string>();
     const folder = (opts.rename && prefix ? opts.rename.to(prefix) : prefix).replace(/\/$/, "");
     for await (const o of storage.list(bucket, folder)) names.add(o.name);
-    for await (const f of listGcs(firebase, prefix || undefined)) if (!f.name.endsWith("/")) names.add(opts.rename ? opts.rename.to(f.name) : f.name);
+    for await (const f of listGcs(firebase, prefix || undefined)) if (!isFolderMarker(f.name)) names.add(opts.rename ? opts.rename.to(f.name) : f.name);
     await pool([...names], opts.concurrency ?? 8, async (name) => {
       let what: ReturnOutcome | "failed";
       try {

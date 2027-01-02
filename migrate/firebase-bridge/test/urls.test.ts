@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase } from "@flyerbase/web";
+import { Flyerbase, Timestamp } from "@flyerbase/web";
 import { parseStorageURL, rewriteCollection, rewriteURLs, storageAPIPath } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
@@ -52,6 +52,13 @@ describe("rewriteURLs", () => {
     assert.equal(rewrites[0].from, dl);
   });
 
+  test("values that are no maps stay what they are", () => {
+    const at = new Timestamp(5, 6000);
+    const { data } = rewriteURLs({ a: dl, at, list: [{ at, u: dl }] }, { buckets: { "acme.appspot.com": "uploads" } });
+    assert.equal(data.at, at);
+    assert.equal((data.list as { at: unknown }[])[0].at, at);
+  });
+
   test("to and rename", () => {
     const { data } = rewriteURLs(
       { a: dl },
@@ -101,6 +108,25 @@ describe("rewriteCollection against the emulator", { skip: pg ? false : "set FLY
     const again = await rewriteCollection(opts);
     assert.equal(again.rewritten, 0);
     assert.equal(again.scanned, 5);
+  });
+
+  test("times, bytes and the other types of a rewritten document stay", async () => {
+    const ref = db.doc("items/u3/photos/p");
+    const types = { at: "timestamp", "list.0.at": "timestamp", raw: "bytes", where: "geopoint", score: "double", none: "double" };
+    const data = {
+      text: dl, at: "2026-05-01T10:00:00.000005Z", list: [{ at: "2026-05-02T10:00:00.000000Z", u: dl }], raw: "AQI=", where: { latitude: 1, longitude: 2 }, score: 7, none: "NaN",
+    };
+    await db.request("POST", "/v1/batch", { writes: [{ op: "set", path: ref.path, data, types }] });
+    await settle("items/u3/photos", 1);
+    const before = await ref.get({ consistency: "strong" });
+    assert.ok(before.get("at") instanceof Timestamp);
+    const rep = await rewriteCollection({ db, collection: "items/u3/photos", buckets: { "acme.appspot.com": "uploads" } });
+    assert.equal(rep.fields, 2);
+    const after = await ref.get({ consistency: "strong" });
+    const to = "/v1/buckets/uploads/objects/users/u1/a%20b.png";
+    assert.deepEqual(after.raw(), { ...before.raw(), text: to, list: [{ at: (before.raw()!.list as { at: string }[])[0].at, u: to }] });
+    assert.deepEqual(after.types, before.types);
+    assert.equal(Object.keys(after.types!).length, 6);
   });
 
   test("a document written meanwhile is counted as changed", async () => {

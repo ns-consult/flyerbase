@@ -56,12 +56,29 @@ export interface StoredObject {
   contentType: string;
 }
 
+/**
+ * Whether a name ends with a slash: what the Firebase console makes for an empty
+ * folder. Flyerbase has no folders of their own.
+ */
+export const isFolderMarker = (name: string) => name.endsWith("/");
+
+/**
+ * Cloud Storage takes names with a part that is empty, "." or "..". In a URL they
+ * mean another object ("a/../b" is "b"), so the Storage API must not be asked for them.
+ */
+function checkName(name: string): void {
+  if (name.split("/").some((p) => p === "" || p === "." || p === "..")) {
+    throw new FlyerbaseError(400, `storage: Flyerbase can't have an object named ${JSON.stringify(name)}: a part of it is empty, "." or ".."`);
+  }
+}
+
 /** Calls the Storage API as the bridge workload. */
 export class StorageClient {
   constructor(private readonly opts: { url: string; token: () => Promise<string> | string; fetch?: typeof fetch }) {}
 
   private async call(method: string, bucket: string, name: string | undefined, body?: Buffer, contentType?: string, query = "", onlyNew = false): Promise<Response> {
     const f = this.opts.fetch ?? fetch;
+    if (name !== undefined) checkName(name);
     const path = name === undefined ? "" : `/${name.split("/").map(encodeURIComponent).join("/")}`;
     const headers: Record<string, string> = { authorization: `Bearer ${await this.opts.token()}` };
     if (body) headers["content-type"] = contentType || "application/octet-stream";
@@ -146,8 +163,9 @@ export class StorageClient {
 /**
  * What sync did. metadata: only the object's record was written, no bytes.
  * echo: the bytes came from Flyerbase (StorageReturn), or Flyerbase owns the name.
+ * folder: the name marks an empty folder, which Flyerbase doesn't have.
  */
-export type StorageOutcome = "uploaded" | "metadata" | "deleted" | "duplicate" | "echo";
+export type StorageOutcome = "uploaded" | "metadata" | "deleted" | "duplicate" | "echo" | "folder";
 
 /**
  * Custom metadata on an object that was copied back from Flyerbase: the MD5
@@ -283,6 +301,7 @@ export class StorageMirror {
   private async syncTry(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
     const { db, storage, source, bucket } = this.opts;
     if (this.opts.owns && !this.opts.owns(name)) return "echo";
+    if (isFolderMarker(name)) return "folder";
     const target = this.opts.rename ? this.opts.rename(name) : name;
     const lref = db.doc(objectLedgerPath(bucket, target));
     const file = source.file(name);

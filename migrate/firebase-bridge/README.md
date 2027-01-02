@@ -414,7 +414,11 @@ triggers, `finalized` and `deleted`; export both (see
   generation mirrored, so a redelivery is a duplicate. If another instance
   recorded a newer state while an upload ran, the bridge mirrors the current
   state once more, since its upload may have landed last.
-- `rename` maps Firebase names to Flyerbase names.
+- `rename` maps Firebase names to Flyerbase names. It is needed for names that Flyerbase
+  doesn't take: with a part that is empty, `.` or `..` (`a//b.png`), or with a control
+  character. Without it their events fail, and the comparison below reports
+  `missing_in_flyerbase`.
+- The marker of an empty folder, whose name ends with a slash, is left out.
 - The bridge workload needs `writeObject` and `deleteObject` on the mirrored
   paths, as well as `_mirror`. Objects that were there before the bridge are
   registered with [`flyerbase storage import`](../../docs/storage.md#importing-a-prefix).
@@ -517,6 +521,7 @@ const report = await rewriteCollection({
 });
 ```
 
+- Nothing else in a document changes: times, bytes and references stay what they are.
 - Only buckets listed in `buckets` are rewritten. `rename` maps names as in
   the mirror, and `to` builds another form of link.
 - Each write carries the version read (`ifVersion`), so a document written
