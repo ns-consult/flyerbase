@@ -48,26 +48,37 @@ func (a Applier) Apply(ctx context.Context, cs []Correction) []Result {
 
 func (a Applier) apply(ctx context.Context, c Correction) Result {
 	r := Result{Correction: c}
+	segs := strings.Split(c.Path, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	method, path := c.Method, "/v1/documents/"+strings.Join(segs, "/")
 	var body io.Reader
 	if c.Method == http.MethodPut {
-		b, err := json.Marshal(c.Body)
+		var send any = c.Body
+		if len(c.Types) > 0 {
+			// Only a batch says what types its values have. This one has a single write.
+			method, path = http.MethodPost, "/v1/batch"
+			send = map[string]any{"writes": []any{map[string]any{
+				"op": "set", "path": c.Path, "data": c.Body, "types": c.Types, "ifVersion": c.IfMatch,
+			}}}
+		}
+		b, err := json.Marshal(send)
 		if err != nil {
 			r.Status, r.Error = "failed", err.Error()
 			return r
 		}
 		body = bytes.NewReader(b)
 	}
-	segs := strings.Split(c.Path, "/")
-	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
-	}
-	req, err := http.NewRequestWithContext(ctx, c.Method, strings.TrimSuffix(a.DataURL, "/")+"/v1/documents/"+strings.Join(segs, "/"), body)
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(a.DataURL, "/")+path, body)
 	if err != nil {
 		r.Status, r.Error = "failed", err.Error()
 		return r
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("If-Match", strconv.Quote(strconv.FormatUint(c.IfMatch, 10)))
+	if method == c.Method {
+		req.Header.Set("If-Match", strconv.Quote(strconv.FormatUint(c.IfMatch, 10)))
+	}
 	if a.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.Token)
 	}
@@ -92,8 +103,14 @@ func (a Applier) apply(ctx context.Context, c Correction) Result {
 		r.Status = "applied"
 		var res struct {
 			Version json.Number `json:"version"`
+			Writes  []struct {
+				Version json.Number `json:"version"`
+			} `json:"writes"`
 		}
 		if json.Unmarshal(raw, &res) == nil {
+			if len(res.Writes) == 1 {
+				res.Version = res.Writes[0].Version
+			}
 			v, _ := strconv.ParseUint(res.Version.String(), 10, 64)
 			r.Version = v
 		}

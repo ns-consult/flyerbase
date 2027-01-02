@@ -244,6 +244,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 
 ### Fixed
 
+- `flyerbase repair` restores times, bytes, places and references as such, sees when a bad revision
+  lost only their types, and keeps large whole numbers exact. It wrote plain texts in their place
+  ([what it does](docs/repair.md#what-it-does))
 - The function templates can write times, bytes, places and references: `get` gives their `types`, and `set` and
   `update` take them ([how](docs/functions.md#times-and-bytes-in-a-document)). A document that a
   function read and wrote back had plain texts in their place
