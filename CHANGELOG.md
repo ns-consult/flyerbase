@@ -247,6 +247,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - The function templates can write times, bytes, places and references: `get` gives their `types`, and `set` and
   `update` take them ([how](docs/functions.md#times-and-bytes-in-a-document)). A document that a
   function read and wrote back had plain texts in their place
+- Agents can write times, references, bytes and places: `data_create` and `data_update`, built in and over
+  MCP, take `types`. A date that an agent wrote was plain text for an app's SDK
+  ([the tools](docs/agents.md))
 - The Auth API asks an identity provider for its keys again after 10 minutes. It kept a key
   that the provider had withdrawn until it saw a new one or restarted.
 - Listing the collections below a document (`GET /v1/collections`, `listCollections` of

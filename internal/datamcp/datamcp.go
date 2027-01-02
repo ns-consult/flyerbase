@@ -118,12 +118,16 @@ type CreateIn struct {
 	Collection string         `json:"collection"`
 	ID         string         `json:"id,omitempty" jsonschema:"document id; send the same id when retrying so the write happens once. Empty: a new random id"`
 	Data       map[string]any `json:"data"`
+	// Types is described by dataapi.TypesHelp.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // UpdateIn sets fields on an existing document.
 type UpdateIn struct {
 	Path   string         `json:"path"`
 	Fields map[string]any `json:"fields" jsonschema:"only these fields change"`
+	// Types is described by dataapi.TypesHelp.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 func (s *Server) mcpServer() *mcp.Server {
@@ -161,7 +165,7 @@ func (s *Server) mcpServer() *mcp.Server {
 		out, err := s.aggregate(ctx, req, in)
 		return nil, out, err
 	})
-	mcp.AddTool(srv, &mcp.Tool{Name: "data_create", Description: "Create a document in a collection. Returns it, with its path."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "data_create", Description: "Create a document in a collection. Returns it, with its path. types names " + dataapi.TypesHelp},
 		func(ctx context.Context, req *mcp.CallToolRequest, in CreateIn) (*mcp.CallToolResult, Doc, error) {
 			id := in.ID
 			if id == "" {
@@ -171,10 +175,14 @@ func (s *Server) mcpServer() *mcp.Server {
 			if err := docPath(p); err != nil {
 				return nil, nil, err
 			}
+			if len(in.Types) > 0 {
+				out, err := s.one(ctx, req, dataapi.TypedWrite("create", p, in.Data, in.Types, nil))
+				return nil, out, err
+			}
 			out, err := s.call(ctx, req, http.MethodPost, "/v1/documents/"+p, in.Data)
 			return nil, out, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "data_update", Description: "Set fields on an existing document. Only the fields given change."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "data_update", Description: "Set fields on an existing document. Only the fields given change. types names " + dataapi.TypesHelp},
 		func(ctx context.Context, req *mcp.CallToolRequest, in UpdateIn) (*mcp.CallToolResult, Doc, error) {
 			if err := docPath(in.Path); err != nil {
 				return nil, nil, err
@@ -187,6 +195,10 @@ func (s *Server) mcpServer() *mcp.Server {
 				mask = append(mask, f)
 			}
 			slices.Sort(mask)
+			if len(in.Types) > 0 {
+				out, err := s.one(ctx, req, dataapi.TypedWrite("update", in.Path, in.Fields, in.Types, mask))
+				return nil, out, err
+			}
 			out, err := s.call(ctx, req, http.MethodPatch,
 				"/v1/documents/"+in.Path+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), in.Fields)
 			return nil, out, err
@@ -319,6 +331,20 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("data api: %d: %s", e.Status, e.Msg) }
+
+// one sends a batch of one write and returns that write's result.
+func (s *Server) one(ctx context.Context, req *mcp.CallToolRequest, batch any) (Doc, error) {
+	out, err := s.call(ctx, req, http.MethodPost, "/v1/batch", batch)
+	if err != nil {
+		return nil, err
+	}
+	writes, _ := out["writes"].([]any)
+	if len(writes) != 1 {
+		return nil, fmt.Errorf("data api answer: %d results for one write", len(writes))
+	}
+	w, _ := writes[0].(map[string]any)
+	return w, nil
+}
 
 func (s *Server) call(ctx context.Context, req *mcp.CallToolRequest, method, path string, in any) (Doc, error) {
 	var body io.Reader
