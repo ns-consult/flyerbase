@@ -53,9 +53,9 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, named, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
-import { above } from "./refs.js";
+import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, named, plainData, typedDocument, typedQuery, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
+import { above, withRef } from "./refs.js";
 import type {
   Batch,
   CollRef,
@@ -381,7 +381,7 @@ function trim(p: string): string {
   return p.replace(/^\/+|\/+$/g, "");
 }
 
-function refOf(a: Adapter, r: DocRef): FsDocRef {
+function refOf(a: Adapter, r: DocRef<unknown>): FsDocRef {
   if (r instanceof FsDoc && r.a === a) return r.ref;
   throw new Error(`${r.path}: a reference from another store; use this store's doc()`);
 }
@@ -396,6 +396,11 @@ class FsDoc implements DocRef {
   }
   get id(): string {
     return this.ref.id;
+  }
+  withConverter<U>(converter: Converter<U>): DocRef<U>;
+  withConverter(converter: null): DocRef;
+  withConverter<U>(converter: Converter<U> | null): DocRef<U> {
+    return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
   }
   get parent(): CollRef {
     return this.a.collection(this.ref.parent.path);
@@ -469,6 +474,11 @@ class FsQueryRef implements QueryRef {
   ) {}
   protected with(s: Step): QueryRef {
     return new FsQueryRef(this.a, this.path, [...this.steps, s], this.group);
+  }
+  withConverter<U>(converter: Converter<U>): QueryRef<U>;
+  withConverter(converter: null): QueryRef;
+  withConverter<U>(converter: Converter<U> | null): QueryRef<U> {
+    return typedQuery<QueryRef>(this, converter) as unknown as QueryRef<U>;
   }
   where(field: string, op: WhereOp, value: unknown): QueryRef;
   where(f: FilterShape): QueryRef;
@@ -631,6 +641,16 @@ class FsColl extends FsQueryRef implements CollRef {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
+  override withConverter<U>(converter: Converter<U>): CollRef<U>;
+  override withConverter(converter: null): CollRef;
+  override withConverter<U>(converter: Converter<U> | null): CollRef<U> {
+    return typedQuery<CollRef>(this, converter) as unknown as CollRef<U>;
+  }
+  async add(data: Data): Promise<DocRef> {
+    const ref = this.doc();
+    await ref.set(data);
+    return ref;
+  }
   get parent(): DocRef | null {
     const p = above(this.path);
     return p === "" ? null : this.a.doc(p);
@@ -656,21 +676,22 @@ function checkVersion(kind: string, opts: WriteOptions): void {
 class FsBatch implements Batch {
   private readonly ops: Op[] = [];
   constructor(private readonly a: Adapter) {}
-  create(ref: DocRef, data: Data): this {
-    this.ops.push({ kind: "create", ref: refOf(this.a, ref), data });
+  create(ref: DocRef<unknown>, data: unknown): this {
+    this.ops.push({ kind: "create", ref: refOf(this.a, ref), data: plainData(ref, data) });
     return this;
   }
-  set(ref: DocRef, data: Data, opts: SetOptions = {}): this {
+  set(ref: DocRef<unknown>, data: unknown, opts: SetOptions = {}): this {
     checkVersion("set", opts);
-    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : "set", ref: refOf(this.a, ref), data, how: merging(data, opts) });
+    const d = plainData(ref, data, opts);
+    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : "set", ref: refOf(this.a, ref), data: d, how: merging(d, opts) });
     return this;
   }
-  update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
+  update(ref: DocRef<unknown>, fields: Data, opts: WriteOptions = {}): this {
     checkVersion("update", opts);
     this.ops.push({ kind: "update", ref: refOf(this.a, ref), data: fields });
     return this;
   }
-  delete(ref: DocRef, opts: WriteOptions = {}): this {
+  delete(ref: DocRef<unknown>, opts: WriteOptions = {}): this {
     checkVersion("delete", opts);
     this.ops.push({ kind: "delete", ref: refOf(this.a, ref) });
     return this;
@@ -728,10 +749,10 @@ class FsTxn implements Tx {
     private readonly a: Adapter,
     private readonly t: FsTx,
   ) {}
-  async get(ref: DocRef): Promise<DocSnap> {
+  async get<T>(ref: DocRef<T>): Promise<DocSnap<T>> {
     const s = await this.t.get(refOf(this.a, ref));
     this.read.set(s.ref.path, s.exists());
-    return this.a.snap(s);
+    return withRef(this.a.snap(s), ref);
   }
   /** A create in a transaction needs the document read first, as Firestore wants reads before writes. */
   private mustNotExist(r: FsDocRef): void {
@@ -739,29 +760,30 @@ class FsTxn implements Tx {
     if (seen === undefined) throw new Error(`${r.path}: get() it in the transaction before create`);
     if (seen) throw new FlyerbaseError(409, `${r.path} already exists`);
   }
-  create(ref: DocRef, data: Data): this {
+  create(ref: DocRef<unknown>, data: unknown): this {
     const r = refOf(this.a, ref);
     this.mustNotExist(r);
-    apply(this.a, this.t, { kind: "set", ref: r, data });
+    apply(this.a, this.t, { kind: "set", ref: r, data: plainData(ref, data) });
     this.written.push({ path: r.path, deleted: false });
     return this;
   }
-  set(ref: DocRef, data: Data, opts: SetOptions = {}): this {
+  set(ref: DocRef<unknown>, data: unknown, opts: SetOptions = {}): this {
     checkVersion("set", opts);
     const r = refOf(this.a, ref);
     if (opts.ifVersion === 0) this.mustNotExist(r);
-    apply(this.a, this.t, { kind: "set", ref: r, data, how: merging(data, opts) });
+    const d = plainData(ref, data, opts);
+    apply(this.a, this.t, { kind: "set", ref: r, data: d, how: merging(d, opts) });
     this.written.push({ path: r.path, deleted: false });
     return this;
   }
-  update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
+  update(ref: DocRef<unknown>, fields: Data, opts: WriteOptions = {}): this {
     checkVersion("update", opts);
     const r = refOf(this.a, ref);
     apply(this.a, this.t, { kind: "update", ref: r, data: fields });
     this.written.push({ path: r.path, deleted: false });
     return this;
   }
-  delete(ref: DocRef, opts: WriteOptions = {}): this {
+  delete(ref: DocRef<unknown>, opts: WriteOptions = {}): this {
     checkVersion("delete", opts);
     const r = refOf(this.a, ref);
     apply(this.a, this.t, { kind: "delete", ref: r });
