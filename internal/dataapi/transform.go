@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -38,6 +39,10 @@ type Transform struct {
 	// Value is the operand: a number for increment, maximum and minimum,
 	// an array for arrayUnion and arrayRemove, absent for serverTimestamp.
 	Value any `json:"value,omitempty"`
+	// Types names the elements of an arrayUnion's or arrayRemove's value, or
+	// the values in them, that are not plain JSON (ADR-0016), by their path
+	// from "value": {"value.0.at": "timestamp"}.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // timestampLayout is how server timestamps are written (ADR-0016).
@@ -85,6 +90,14 @@ func checkTransforms(ts []Transform, mask []string) error {
 		default:
 			return fmt.Errorf("%w: transform op %q", ErrBadInput, t.Op)
 		}
+		if len(t.Types) > 0 {
+			if t.Op != TransformArrayUnion && t.Op != TransformArrayRemove {
+				return fmt.Errorf("%w: %s of %s takes no types", ErrBadInput, t.Op, t.Field)
+			}
+			if err := checkTypes(map[string]any{"value": t.Value}, t.Types); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -97,12 +110,23 @@ func checkTransforms(ts []Transform, mask []string) error {
 // spelled as documents spell them; doubles lists those fields' type map keys.
 // Whole numbers stay exact, but for a result of type double.
 func applyTransforms(doc map[string]any, typeOf func(segs []string) string, ts []Transform, now time.Time) (results []any, doubles []string) {
-	return applyTypedTransforms(doc, typeOf, nil, ts, now)
+	results, types := applyTypedTransforms(doc, func(segs []string) map[string]string {
+		if t := typeOf(segs); t != "" {
+			return map[string]string{query.FormatTypePath(segs): t}
+		}
+		return nil
+	}, nil, ts, now)
+	return results, slices.Sorted(maps.Keys(types))
 }
 
 // applyTypedTransforms is applyTransforms for a write that gives types, which
-// may say that a result is a double.
-func applyTypedTransforms(doc map[string]any, typeOf func(segs []string) string, given map[string]string, ts []Transform, now time.Time) (results []any, doubles []string) {
+// may say that a result is a double. typesOf is the type map that holds a
+// field's entry and those of the values in it before the transforms. types are
+// the entries of the results that a transform has to name: the doubles, and
+// what is in the arrays.
+func applyTypedTransforms(doc map[string]any, typesOf func(segs []string) map[string]string, given map[string]string, ts []Transform, now time.Time) (results []any, types map[string]string) {
+	typeOf := func(segs []string) string { return typesOf(segs)[query.FormatTypePath(segs)] }
+	types = map[string]string{}
 	out := make([]any, len(ts))
 	for i, t := range ts {
 		segs := fieldSegs(t.Field)
@@ -142,27 +166,22 @@ func applyTypedTransforms(doc map[string]any, typeOf func(segs []string) string,
 				}
 			}
 		case TransformArrayUnion:
-			arr, _ := cur.([]any)
-			arr = slices.Clone(arr)
-			for _, e := range t.Value.([]any) {
-				if !slices.ContainsFunc(arr, func(x any) bool { return jsonEqual(x, e) }) {
+			arr := typedElements(cur, segs, typesOf(segs))
+			for _, e := range typedElements(t.Value, []string{"value"}, t.Types) {
+				if !slices.ContainsFunc(arr, e.equal) {
 					arr = append(arr, e)
 				}
 			}
-			next = nonNil(arr)
+			next = joinElements(arr, segs, types)
 		case TransformArrayRemove:
-			arr, _ := cur.([]any)
-			var kept []any
-			for _, x := range arr {
-				if !slices.ContainsFunc(t.Value.([]any), func(e any) bool { return jsonEqual(x, e) }) {
-					kept = append(kept, x)
-				}
-			}
-			next = nonNil(kept)
+			arr := typedElements(cur, segs, typesOf(segs))
+			gone := typedElements(t.Value, []string{"value"}, t.Types)
+			arr = slices.DeleteFunc(arr, func(x element) bool { return slices.ContainsFunc(gone, x.equal) })
+			next = joinElements(arr, segs, types)
 		}
 		if numeric {
 			if next = query.SpellDouble(num); next != any(num) {
-				doubles = append(doubles, query.FormatTypePath(segs))
+				types[query.FormatTypePath(segs)] = TypeDouble
 			}
 		}
 		setPath(doc, segs, next)
@@ -170,7 +189,7 @@ func applyTypedTransforms(doc map[string]any, typeOf func(segs []string) string,
 			out[i] = next
 		}
 	}
-	return out, doubles
+	return out, types
 }
 
 // float is a number as a float64, rounded if it has to be.
@@ -221,11 +240,87 @@ func pickWhole(op string, cur, v any) (any, bool) {
 	return event.FromWhole(n), true
 }
 
-func nonNil(a []any) []any {
-	if a == nil {
-		return []any{}
+// element is an array's element with its own type map, whose keys start at
+// the element: "" for itself, "at" for a field in it.
+type element struct {
+	v     any
+	types map[string]string
+}
+
+// equal reports whether two elements are the same value: a timestamp isn't the
+// text that spells it. Numbers are compared as numbers, whatever their type.
+func (e element) equal(o element) bool {
+	return jsonEqual(e.v, o.v) && maps.Equal(e.kinds(), o.kinds())
+}
+
+// kinds is the element's types without the doubles that are plain numbers.
+func (e element) kinds() map[string]string {
+	out := map[string]string{}
+	for k, t := range e.types {
+		if t == TypeDouble {
+			segs, err := elementSegs(k)
+			if v, ok := valueAt(e.v, segs); err != nil || !ok {
+				continue
+			} else if _, spelled := v.(string); !spelled {
+				continue
+			}
+		}
+		out[k] = t
 	}
-	return a
+	return out
+}
+
+func elementSegs(k string) ([]string, error) {
+	if k == "" {
+		return nil, nil
+	}
+	return typeSegs(k)
+}
+
+// typedElements is the array v, which stands at the path at in what types
+// describes, as elements. What is no array has none.
+func typedElements(v any, at []string, types map[string]string) []element {
+	arr, _ := v.([]any)
+	out := make([]element, len(arr))
+	for i, x := range arr {
+		out[i].v = x
+	}
+	for k, t := range types {
+		segs, err := typeSegs(k)
+		if err != nil || len(segs) <= len(at) || !slices.Equal(segs[:len(at)], at) {
+			continue
+		}
+		i, err := strconv.Atoi(segs[len(at)])
+		if err != nil || i < 0 || i >= len(out) {
+			continue
+		}
+		if out[i].types == nil {
+			out[i].types = map[string]string{}
+		}
+		key := ""
+		if rest := segs[len(at)+1:]; len(rest) > 0 {
+			key = query.FormatTypePath(rest)
+		}
+		out[i].types[key] = t
+	}
+	return out
+}
+
+// joinElements is the way back: the array, and its elements' types in types,
+// for an array that stands at the path at.
+func joinElements(arr []element, at []string, types map[string]string) []any {
+	out := make([]any, len(arr))
+	for i, e := range arr {
+		out[i] = e.v
+		for k, t := range e.types {
+			segs, err := elementSegs(k)
+			if err != nil {
+				continue
+			}
+			types[query.FormatTypePath(slices.Concat(at, []string{strconv.Itoa(i)}, segs))] = t
+		}
+	}
+	return out
 }
 
 // applyMask copies the fields in mask, field paths into nested maps, from
