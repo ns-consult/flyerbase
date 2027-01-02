@@ -15,7 +15,9 @@ import (
 	"strings"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // Env is what a tool runs with: the session's credentials, the cause to
@@ -233,11 +235,12 @@ func dataCreate(g v1alpha1.ToolGrant, sh *shape) Tool {
 		Def: modelgw.Tool{Name: toolName(ToolDataCreate),
 			Description: "Create a document in a collection. Returns its path." + setNote(g),
 			InputSchema: schema(`{"type":"object","properties":{"collection":` + collectionsSchema(g) +
-				`,"data":` + string(sh.raw) + `},"required":["collection","data"]}`)},
+				`,"data":` + string(sh.raw) + `,"types":` + typesSchema + `},"required":["collection","data"]}`)},
 		Run: func(ctx context.Context, env Env, callID string, in json.RawMessage) (any, error) {
 			var a struct {
 				Collection string
 				Data       map[string]any
+				Types      map[string]string
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
@@ -250,8 +253,15 @@ func dataCreate(g v1alpha1.ToolGrant, sh *shape) Tool {
 			if err != nil {
 				return nil, err
 			}
+			if err := typesAllowed(g, a.Types); err != nil {
+				return nil, err
+			}
 			var out map[string]any
-			err = env.data().do(ctx, http.MethodPost, "/v1/documents/"+p, data, &out)
+			if len(a.Types) > 0 {
+				out, err = writeTyped(ctx, env, dataapi.TypedWrite("create", p, data, a.Types, nil))
+			} else {
+				err = env.data().do(ctx, http.MethodPost, "/v1/documents/"+p, data, &out)
+			}
 			if StatusOf(err) == http.StatusConflict {
 				// Already written by an earlier attempt of this step.
 				return map[string]any{"path": p, "note": "already created"}, nil
@@ -259,6 +269,37 @@ func dataCreate(g v1alpha1.ToolGrant, sh *shape) Tool {
 			return out, err
 		},
 	}
+}
+
+var typesSchema = func() string {
+	help, _ := json.Marshal(dataapi.TypesHelp)
+	return `{"type":"object","additionalProperties":{"type":"string","enum":["timestamp","reference","bytes","geopoint","double"]},"description":` + string(help) + `}`
+}()
+
+// typesAllowed refuses a type for a field that the platform sets.
+func typesAllowed(g v1alpha1.ToolGrant, types map[string]string) error {
+	for k := range types {
+		segs, err := query.TypePath(k)
+		if err != nil {
+			return fmt.Errorf("types: %w", err)
+		}
+		if _, fixed := g.Set[segs[0]]; fixed {
+			return fmt.Errorf("types: the platform sets %s itself", segs[0])
+		}
+	}
+	return nil
+}
+
+// writeTyped sends a batch of one write and returns that write's result.
+func writeTyped(ctx context.Context, env Env, batch any) (map[string]any, error) {
+	var out struct{ Writes []map[string]any }
+	if err := env.data().do(ctx, http.MethodPost, "/v1/batch", batch, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Writes) != 1 {
+		return nil, fmt.Errorf("data api answer: %d results for one write", len(out.Writes))
+	}
+	return out.Writes[0], nil
 }
 
 func setNote(g v1alpha1.ToolGrant) string {
@@ -278,11 +319,12 @@ func dataUpdate(g v1alpha1.ToolGrant, sh *shape) Tool {
 		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolDataUpdate),
 			Description: "Set fields on an existing document. Only the fields given change." + fieldsNote(g) + setNote(g),
-			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":` + string(sh.raw) + `},"required":["path","fields"]}`)},
+			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":` + string(sh.raw) + `,"types":` + typesSchema + `},"required":["path","fields"]}`)},
 		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
 			var a struct {
 				Path   string
 				Fields map[string]any
+				Types  map[string]string
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
@@ -307,6 +349,12 @@ func dataUpdate(g v1alpha1.ToolGrant, sh *shape) Tool {
 				mask = append(mask, f)
 			}
 			slices.Sort(mask)
+			if err := typesAllowed(g, a.Types); err != nil {
+				return nil, err
+			}
+			if len(a.Types) > 0 {
+				return writeTyped(ctx, env, dataapi.TypedWrite("update", a.Path, a.Fields, a.Types, mask))
+			}
 			var out map[string]any
 			err = env.data().do(ctx, http.MethodPatch, "/v1/documents/"+a.Path+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), a.Fields, &out)
 			return out, err
