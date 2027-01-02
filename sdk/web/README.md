@@ -239,6 +239,9 @@ callback runs when the data changes. Pass `{ includeMetadataChanges: true }`
 as the third argument to also hear when only the version or
 `hasPendingWrites` changes.
 
+The writes of a `batch()` show at once too, all in one callback. A transaction's
+show when the server has them: what it writes depends on what it read there.
+
 Query listeners do the same: the client evaluates the query itself, with the
 server's filter semantics and order (`src/match.ts`, tested against the
 server's own case table), so a written document enters, leaves or moves in
