@@ -35,8 +35,8 @@ npm install ./flyerbase-web-*.tgz firebase
 ## The surface
 
 `DataStore` is what both sides provide: `doc`, `collection`, `collectionGroup`, `where`,
-`orderBy`, `limit`, `startAfter`, `startAt`, `get`, `count`, `aggregate`, `create`, `set`,
-`update`, `delete`, `onSnapshot`, `batch` and `runTransaction`. The
+`orderBy`, `limit`, `limitToLast`, `startAfter`, `startAt`, `endBefore`, `endAt`, `get`,
+`count`, `aggregate`, `create`, `set`, `update`, `delete`, `onSnapshot`, `batch` and `runTransaction`. The
 `Flyerbase` client satisfies it as is; `firestoreAdapter(firestore)` provides
 it over Firestore.
 
@@ -68,7 +68,11 @@ it over Firestore.
   among texts, and a range on a time also finds texts that compare the same way. Firestore
   keeps each kind apart. A field that always holds the same kind sorts the same.
 - **Cursors.** `nextCursor` is the last document's path, set when a page is
-  full; pass it to `startAfter`.
+  full; pass it to `startAfter`. `startAfter`, `startAt`, `endBefore` and `endAt` also take a
+  document of a snapshot. Two things that Firestore allows are refused on both sides:
+  `limitToLast` after a start, and `limit` before an end. Firebase's SDK can't `count` a query
+  that begins or ends at a document. Values instead of a document, as in `startAt(5)`, aren't
+  taken: use `where` with a range.
 - **Batches with a create** commit as a transaction that checks first, since
   a web SDK batch has no create.
 - **Transaction groups.** With `recordGroups: true`, a batch or transaction

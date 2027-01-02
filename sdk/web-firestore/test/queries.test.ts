@@ -127,6 +127,109 @@ describe("queries and listeners find the same in either store", { skip }, () => 
     }
   });
 
+  test("the last ones, and pages from a document, there and back", async () => {
+    const coll = `table/window${process.pid}/items`;
+    for (const [, db] of stores) {
+      const b = db.batch();
+      const all = Object.entries(data(db));
+      for (const [id, d] of all) b.set(db.doc(`${coll}/${id}`), d);
+      await b.commit();
+      await eventually(() => db.collection(coll).get(), (s) => s.size === all.length);
+    }
+    const ordered: typeof shapes = {
+      ...Object.fromEntries(Object.entries(shapes).filter(([name]) => !/limit|not by name|^v == N|not-in null/.test(name))),
+      // Values that the two stores order alike, whole numbers and not, times, texts beyond ASCII.
+      "n desc, name": (c) => c.orderBy("n", "desc"),
+      "tag desc, n": (c) => c.orderBy("tag", "desc").orderBy("n"),
+      "n, name desc": (c) => c.orderBy("n").orderBy("__name__", "desc"),
+      "times desc": (c) => c.where("n", "<", 5).where("at", "<=", t(200)).orderBy("at", "desc").orderBy("n"),
+    };
+    for (const [name, shape] of Object.entries(ordered)) {
+      const found: unknown[] = [];
+      for (const [, db] of stores) {
+        const q = shape(db.collection(coll), db);
+        const all = await q.get();
+        const byOrder = /order|desc|only, last/.test(name);
+        const out: Record<string, string> = {};
+        // Forward, each page from the last document of a listener's.
+        let pages = "";
+        for (let p = await first(q.limit(2)); p.size > 0; p = await first(q.limit(2).startAfter(p.docs.at(-1)!))) pages += ids(p) + " ";
+        out.pages = pages;
+        const mid = all.docs[Math.floor(all.size / 2)];
+        out.from = ids(await q.startAt(mid).get());
+        out.before = ids(await q.endBefore(mid).get());
+        out.upTo = ids(await q.endAt(mid).get());
+        out.upToListened = ids(await first(q.endAt(mid)));
+        // Firebase's SDK can't count from or up to a document: "Cursor has too many values".
+        if (db === stores[0][1]) assert.equal(await q.endAt(mid).count(), [...out.upTo].length, `${name}: counted`);
+        assert.equal(out.before + out.from, ids(all), `${name}: both halves`);
+        if (byOrder) {
+          // Backward, as a chat goes up from its newest.
+          let back = "";
+          for (let p = await q.limitToLast(2).get(); p.size > 0; p = await q.endBefore(p.docs[0]).limitToLast(2).get()) {
+            back = ids(p) + back;
+            assert.equal(p.nextCursor, undefined, name);
+          }
+          assert.equal(back, ids(all), `${name}: backward`);
+          out.last = ids(await first(q.limitToLast(3)));
+          assert.equal(out.last, ids(all).slice(-3), `${name}: the last three`);
+        }
+        found.push(out);
+      }
+      assert.deepEqual(found[0], found[1], name);
+    }
+  });
+
+  test("the last limit and the last cursor count, and what doesn't go together is refused", async () => {
+    const coll = `table/rules${process.pid}/items`;
+    for (const [name, db] of stores) {
+      const c = db.collection(coll);
+      for (const [n, id] of ["a", "b", "c", "d"].entries()) await c.doc(id).set({ n, ...(id === "d" && { extra: 1 }) });
+      await eventually(() => c.get(), (s) => s.size === 4);
+      const docs = (await c.get()).docs;
+      const q = c.orderBy("n");
+      assert.equal(ids(await q.limit(1).limitToLast(2).get()), "cd", name);
+      assert.equal(ids(await q.limitToLast(2).limit(1).get()), "a", name);
+      assert.equal(ids(await q.endAt(docs[0]).startAfter(docs[1]).get()), "cd", name);
+      assert.equal(ids(await c.startAfter(docs[2]).orderBy("n").get()), "d", `${name}: the order after the cursor`);
+      for (const bad of [
+        () => c.limitToLast(2).get(),
+        () => q.startAt(docs[0]).limitToLast(2).get(),
+        () => q.endAt(docs[2]).limit(2).get(),
+        () => c.orderBy("extra").startAt(docs[0]).get(),
+      ]) await assert.rejects(async () => bad(), `${name}: ${bad}`);
+      assert.throws(() => q.limitToLast(0), { status: 400 }, name);
+    }
+  });
+
+  test("a chat's listener keeps the newest at the end", async () => {
+    for (const [name, db] of stores) {
+      const c = db.collection(`table/chat${process.pid}/items`);
+      for (const [n, id] of ["a", "b", "c", "d"].entries()) await c.doc(id).set({ n });
+      await eventually(() => c.get(), (s) => s.size === 4);
+      let last = "";
+      let wrong = "";
+      const stop = c.orderBy("n").limitToLast(3).onSnapshot((s) => {
+        last = ids(s);
+        const ns = s.docs.map((d) => d.get("n") as number);
+        if (ns.some((n, i) => i > 0 && n < ns[i - 1])) wrong += `${last} `;
+      });
+      const shows = (want: string) => eventually(async () => last, (l) => l === want);
+      try {
+        await shows("bcd");
+        await c.doc("e").set({ n: 9 });
+        await shows("cde");
+        await c.doc("d").delete();
+        await shows("bce");
+        await c.doc("a").update({ n: 5 });
+        await shows("cae");
+      } finally {
+        stop();
+      }
+      assert.equal(wrong, "", name);
+    }
+  });
+
   test("without a limit, or with a large one, no document is left out", async () => {
     const coll = `table/many${process.pid}/items`;
     for (const [name, db] of stores) {

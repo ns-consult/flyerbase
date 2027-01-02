@@ -1,7 +1,7 @@
 // seam: the one place an app decides, per slice, whether reads and writes
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
 import { newId } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
 import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 export interface SeamOptions {
@@ -123,11 +123,20 @@ class SplitQuery implements QueryRef {
   limit(n: number): QueryRef {
     return new SplitQuery(this.q.limit(n));
   }
-  startAfter(cursor: string): QueryRef {
+  limitToLast(n: number): QueryRef {
+    return new SplitQuery(this.q.limitToLast(n));
+  }
+  startAfter(cursor: string | CursorDocument): QueryRef {
     return new SplitQuery(this.q.startAfter(cursor));
   }
-  startAt(cursor: string): QueryRef {
+  startAt(cursor: string | CursorDocument): QueryRef {
     return new SplitQuery(this.q.startAt(cursor));
+  }
+  endBefore(doc: CursorDocument): QueryRef {
+    return new SplitQuery(this.q.endBefore(doc));
+  }
+  endAt(doc: CursorDocument): QueryRef {
+    return new SplitQuery(this.q.endAt(doc));
   }
   get(): Promise<QuerySnap> {
     return this.q.get();

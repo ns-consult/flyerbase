@@ -26,7 +26,10 @@ import {
   doc as fsDoc,
   getDoc,
   getDocs,
+  endAt as fsEndAt,
+  endBefore as fsEndBefore,
   limit as fsLimit,
+  limitToLast as fsLimitToLast,
   onSnapshot as fsOnSnapshot,
   orderBy as fsOrderBy,
   query as fsQuery,
@@ -51,7 +54,7 @@ import {
   type Transaction as FsTx,
 } from "firebase/firestore";
 import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
 import type {
   Batch,
   CollRef,
@@ -234,6 +237,8 @@ class Snap implements DocSnap {
     private readonly fields: Data | undefined,
     readonly fromCache = false,
     readonly hasPendingWrites = false,
+    /** Firestore's own snapshot, which a query may begin or end at. */
+    readonly native?: FsDocSnap,
   ) {}
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
@@ -321,7 +326,7 @@ class Adapter implements DataStore {
   snap(s: FsDocSnap): DocSnap {
     // A server time is the device's until the server has answered, as the web SDK has it.
     const d = s.data({ serverTimestamps: "estimate" });
-    return new Snap(s.ref.path, d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites);
+    return new Snap(s.ref.path, d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites, s);
   }
 
   doc(path: string): DocRef {
@@ -425,8 +430,11 @@ class FsDoc implements DocRef {
 type Step =
   | { kind: "where"; filter: FilterShape }
   | { kind: "orderBy"; field: string; direction: "asc" | "desc" }
-  | { kind: "limit"; n: number }
-  | { kind: "startAfter" | "startAt"; cursor: string };
+  | { kind: "limit" | "limitToLast"; n: number }
+  | { kind: "startAfter" | "startAt"; cursor: string | CursorDocument }
+  | { kind: "endBefore" | "endAt"; cursor: CursorDocument };
+
+const cursors = { startAt: fsStartAt, startAfter: fsStartAfter, endAt: fsEndAt, endBefore: fsEndBefore };
 
 class FsQueryRef implements QueryRef {
   constructor(
@@ -452,18 +460,36 @@ class FsQueryRef implements QueryRef {
     if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limit() needs a whole number above 0, not ${n}`);
     return this.with({ kind: "limit", n });
   }
-  /** cursor is a document path, as nextCursor gives it. */
-  startAfter(cursor: string): QueryRef {
+  limitToLast(n: number): QueryRef {
+    if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limitToLast() needs a whole number above 0, not ${n}`);
+    return this.with({ kind: "limitToLast", n });
+  }
+  /** cursor is a document, or its path, as nextCursor gives it. */
+  startAfter(cursor: string | CursorDocument): QueryRef {
     return this.with({ kind: "startAfter", cursor });
   }
-  startAt(cursor: string): QueryRef {
+  startAt(cursor: string | CursorDocument): QueryRef {
     return this.with({ kind: "startAt", cursor });
   }
+  endBefore(cursor: CursorDocument): QueryRef {
+    return this.with({ kind: "endBefore", cursor });
+  }
+  endAt(cursor: CursorDocument): QueryRef {
+    return this.with({ kind: "endAt", cursor });
+  }
 
-  private limitOf(): number | undefined {
-    let n: number | undefined;
-    for (const s of this.steps) if (s.kind === "limit") n = s.n;
-    return n;
+  /** The last limit and the last cursor: each takes the place of the one before, as in the web SDK. */
+  private window(): { limit?: Extract<Step, { n: number }>; cursor?: Extract<Step, { cursor: unknown }> } {
+    const limit = this.steps.filter((s): s is Extract<Step, { n: number }> => "n" in s).at(-1);
+    const cursor = this.steps.filter((s): s is Extract<Step, { cursor: unknown }> => "cursor" in s).at(-1);
+    const ends = cursor?.kind === "endAt" || cursor?.kind === "endBefore";
+    if (limit?.kind === "limitToLast") {
+      if (!this.steps.some((s) => s.kind === "orderBy")) throw new FlyerbaseError(400, "limitToLast() needs an orderBy()");
+      // Firestore takes these together; Flyerbase doesn't.
+      if (cursor && !ends) throw new FlyerbaseError(400, "limitToLast() goes with endAt() or endBefore(), not with startAt() or startAfter()");
+    }
+    if (ends && limit?.kind === "limit") throw new FlyerbaseError(400, "endAt() and endBefore() go with limitToLast(), not with limit()");
+    return { limit, cursor };
   }
 
   /**
@@ -496,7 +522,7 @@ class FsQueryRef implements QueryRef {
     const cs: QueryConstraint[] = [];
     const filters: QueryFilterConstraint[] = [];
     let composite = false;
-    let cursor: QueryConstraint | undefined;
+    const { limit, cursor } = this.window();
     for (const s of this.steps) {
       switch (s.kind) {
         case "where":
@@ -506,18 +532,19 @@ class FsQueryRef implements QueryRef {
         case "orderBy":
           cs.push(fsOrderBy(fsField(s.field), s.direction));
           break;
-        case "limit":
-          break;
-        default: {
-          const at = await getDoc(fsDoc(this.a.firestore, trim(s.cursor)));
-          if (!at.exists()) throw new FlyerbaseError(400, `cursor ${s.cursor}: no such document`);
-          cursor = s.kind === "startAfter" ? fsStartAfter(at) : fsStartAt(at);
-        }
       }
     }
-    if (cursor) cs.push(cursor);
-    const n = this.limitOf();
-    if (n !== undefined) cs.push(fsLimit(n));
+    if (cursor) {
+      const given = cursor.cursor;
+      let at = given instanceof Snap ? given.native : undefined;
+      if (!at) {
+        const path = typeof given === "string" ? given : given.path;
+        at = await getDoc(fsDoc(this.a.firestore, trim(path)));
+        if (!at.exists()) throw new FlyerbaseError(400, `cursor ${path}: no such document`);
+      }
+      cs.push(cursors[cursor.kind](at));
+    }
+    if (limit) cs.push(limit.kind === "limitToLast" ? fsLimitToLast(limit.n) : fsLimit(limit.n));
     const from = this.group ? fsCollectionGroup(this.a.firestore, this.path) : fsCollection(this.a.firestore, this.path);
     if (composite) return fsQuery(from, fsAnd(...filters), ...(cs as QueryNonFilterConstraint[]));
     return fsQuery(from, ...(filters as QueryConstraint[]), ...cs);
@@ -543,8 +570,8 @@ class FsQueryRef implements QueryRef {
   private qsnap(s: FsQuerySnap, first: boolean): QuerySnap {
     const docs = s.docs.map((d) => this.a.snap(d));
     const changes: DocChange[] = s.docChanges().map((c) => ({ type: first ? "added" : c.type, doc: this.a.snap(c.doc) }));
-    const n = this.limitOf();
-    const next = n !== undefined && docs.length === n && docs.length > 0 ? docs[docs.length - 1].path : undefined;
+    const { limit } = this.window();
+    const next = limit?.kind === "limit" && docs.length === limit.n && docs.length > 0 ? docs[docs.length - 1].path : undefined;
     return new QSnap(docs, changes, next, s.metadata.fromCache);
   }
 

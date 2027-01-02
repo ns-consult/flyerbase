@@ -9,7 +9,7 @@ export {
   type FlagDetails,
   type RemoteConfigOptions,
 } from "./config.js";
-import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, parseFieldPath, type FilterShape } from "./match.js";
+import { compare, cursorAt, DOCUMENT_ID, formatFieldPath, inScope, matches, parseFieldPath, reversed, type FilterShape } from "./match.js";
 export type { FilterShape } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
@@ -408,6 +408,9 @@ function encodeWrite<O extends "create" | "set" | "update" | "merge">(op: O, dat
     ...(taken.transforms.length > 0 && { transforms: taken.transforms }),
   };
 }
+
+/** A document's fields in the Data API's form, with their types. */
+const encoded = (data: Data | undefined): { data?: Data; types?: TypeMap } => (data ? encodeData(data, isRef) : {});
 
 const setOp = (opts: SetOptions) => (opts.merge ? "merge" : "set");
 
@@ -1078,11 +1081,58 @@ export class DocumentReference {
   }
 }
 
+/** A document that a query begins or ends at, such as one of a QuerySnapshot's docs. */
+export interface CursorDocument {
+  readonly path: string;
+  data(): Data | undefined;
+}
+
+/** What a query asks beside the Data API's own form of it. */
+interface Window {
+  /** The document it begins or ends at. */
+  cursor?: { at: "startAt" | "startAfter" | "endAt" | "endBefore"; doc: CursorDocument };
+  /** Whether its limit keeps the last matches. */
+  last?: boolean;
+}
+
 export class Query {
   constructor(
     readonly db: Flyerbase,
     protected readonly q: QueryJSON,
+    private readonly window: Window = {},
   ) {}
+
+  private with(q: Partial<QueryJSON>, window: Window = {}): Query {
+    return new Query(this.db, { ...this.q, ...q }, { ...this.window, ...window });
+  }
+
+  /**
+   * The query as the Data API takes it. That has no end and no last matches: both
+   * are the first ones of the order turned round, and turned is true then.
+   */
+  private sent(): { q: QueryJSON; turned: boolean } {
+    const { cursor, last } = this.window;
+    const ends = cursor?.at === "endAt" || cursor?.at === "endBefore";
+    if (last && !this.q.orderBy?.length) throw new FlyerbaseError(400, "limitToLast() needs an orderBy()");
+    if (last && !ends && (cursor || this.q.startAt || this.q.startAfter)) {
+      throw new FlyerbaseError(400, "limitToLast() goes with endAt() or endBefore(), not with startAt() or startAfter()");
+    }
+    if (ends && !last && this.q.limit !== undefined) {
+      throw new FlyerbaseError(400, "endAt() and endBefore() go with limitToLast(), not with limit()");
+    }
+    const turned = last === true || ends;
+    const q: QueryJSON = turned ? { ...this.q, orderBy: reversed(this.q) } : this.q;
+    if (!cursor) return { q, turned };
+    const doc = cursor.doc instanceof DocumentSnapshot ? { data: cursor.doc.raw(), types: cursor.doc.types } : encoded(cursor.doc.data());
+    if (!doc.data) throw new FlyerbaseError(400, `${cursor.at}(): there is no document ${cursor.doc.path}`);
+    let token: string;
+    try {
+      token = cursorAt(q, cursor.doc.path, doc.data, doc.types);
+    } catch (e) {
+      throw new FlyerbaseError(400, `${cursor.at}(): ${(e as Error).message}`);
+    }
+    return { q: { ...q, [cursor.at === "startAt" || cursor.at === "endAt" ? "startAt" : "startAfter"]: token }, turned };
+  }
 
   /** Adds a filter: a field, operator and value, or one from or(), and() or filter(). */
   where(field: string, op: WhereOp, value: unknown): Query;
@@ -1090,22 +1140,37 @@ export class Query {
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
     refuseUndefined(typeof f === "string" ? { field: f, op: op!, value } : f);
     const next = typeof f === "string" ? { field: f, op: op!, ...encodeFilterValue(value, isRef) } : encodeFilter(f);
-    return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), next] });
+    return this.with({ where: [...(this.q.where ?? []), next] });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
-    return new Query(this.db, { ...this.q, orderBy: [...(this.q.orderBy ?? []), { field, direction }] });
+    return this.with({ orderBy: [...(this.q.orderBy ?? []), { field, direction }] });
   }
   /** At most the first n matches. Without a limit, get() and onSnapshot() have every match. */
   limit(n: number): Query {
     if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limit() needs a whole number above 0, not ${n}`);
-    return new Query(this.db, { ...this.q, limit: n });
+    return this.with({ limit: n }, { last: false });
   }
-  /** Continues after a page: pass a QuerySnapshot's nextCursor. */
-  startAfter(cursor: string): Query {
-    return new Query(this.db, { ...this.q, startAt: undefined, startAfter: cursor });
+  /** At most the last n matches, in the query's order, such as the newest messages of a chat. Needs an orderBy(). */
+  limitToLast(n: number): Query {
+    if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limitToLast() needs a whole number above 0, not ${n}`);
+    return this.with({ limit: n }, { last: true });
   }
-  startAt(cursor: string): Query {
-    return new Query(this.db, { ...this.q, startAfter: undefined, startAt: cursor });
+  /** Continues after a page: pass a QuerySnapshot's nextCursor, or the last document that you have. */
+  startAfter(cursor: string | CursorDocument): Query {
+    if (typeof cursor !== "object") return this.with({ startAt: undefined, startAfter: cursor }, { cursor: undefined });
+    return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "startAfter", doc: cursor } });
+  }
+  startAt(cursor: string | CursorDocument): Query {
+    if (typeof cursor !== "object") return this.with({ startAfter: undefined, startAt: cursor }, { cursor: undefined });
+    return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "startAt", doc: cursor } });
+  }
+  /** Only the matches before a document: with limitToLast(), the page before the one that begins with it. */
+  endBefore(doc: CursorDocument): Query {
+    return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "endBefore", doc } });
+  }
+  /** Only the matches up to a document, and that one. */
+  endAt(doc: CursorDocument): Query {
+    return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "endAt", doc } });
   }
 
   /**
@@ -1115,7 +1180,7 @@ export class Query {
    */
   async aggregate<T extends Record<string, AggregateField>>(spec: T, opts: AggregateOptions = {}): Promise<AggregateSnapshot<T>> {
     const aggregations = Object.entries(spec).map(([alias, a]) => ({ alias, ...a }));
-    const res = (await this.db.request("POST", "/v1/aggregate", { ...this.q, aggregations, ...waits(opts) })) as {
+    const res = (await this.db.request("POST", "/v1/aggregate", { ...this.sent().q, aggregations, ...waits(opts) })) as {
       result: Record<string, number | string | null>;
       readAt: number;
       positions?: number[];
@@ -1132,9 +1197,9 @@ export class Query {
     return snap.data.count;
   }
 
-  /** The query as the Data API takes it. */
+  /** The query as the Data API takes it. One with limitToLast() or an end has its order turned round there. */
   toJSON(): QueryJSON {
-    return structuredClone(this.q);
+    return structuredClone(this.sent().q);
   }
 
   /**
@@ -1148,19 +1213,20 @@ export class Query {
    */
   async get(opts: QueryGetOptions = {}): Promise<QuerySnapshot> {
     const source = opts.source ?? "default";
-    const key = JSON.stringify(this.q);
+    const { q, turned } = this.sent();
+    const key = JSON.stringify(q);
     if (source === "cache") {
       if (!this.db.cache) throw new Error("source cache needs a cache in FlyerbaseOptions");
-      const snap = await this.fromCache(key);
+      const snap = await this.fromCache(key, turned);
       if (!snap) throw new FlyerbaseError(404, "query is not in the cache");
       return snap;
     }
     let res: QueryPage;
     try {
-      res = await this.read(opts);
+      res = await this.read(q, opts);
     } catch (e) {
       if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
-        const snap = await this.fromCache(key);
+        const snap = await this.fromCache(key, turned);
         if (snap) return snap;
       }
       throw e;
@@ -1168,29 +1234,30 @@ export class Query {
     const docs = res.documents.map((d) => toSnapshot(d, this.db));
     await this.db.cached(async (c) => {
       await c.putDocs(docs.map(toCached));
-      await c.putQuery(key, { paths: docs.map((d) => d.path), readAt: res.readAt });
+      await c.putQuery(key, { paths: res.documents.map((d) => d.path), readAt: res.readAt });
     });
+    if (turned) docs.reverse();
     return new QuerySnapshot(
       docs,
       res.readAt,
       docs.map((doc) => ({ type: "added", doc })),
-      res.nextCursor,
+      turned ? undefined : res.nextCursor,
       false,
       res.positions,
     );
   }
 
   /** The query's documents, in pages when it asks for more than one holds. */
-  private async read(opts: QueryGetOptions): Promise<QueryPage> {
-    const { limit } = this.q;
-    if (limit !== undefined && limit <= MAX_PAGE) return this.db.request("POST", "/v1/query", { ...this.q, ...waits(opts) });
+  private async read(q: QueryJSON, opts: QueryGetOptions): Promise<QueryPage> {
+    const { limit } = q;
+    if (limit !== undefined && limit <= MAX_PAGE) return this.db.request("POST", "/v1/query", { ...q, ...waits(opts) });
     const docs = new Map<string, DocJSON>();
     let first: QueryPage | undefined;
     let from: Partial<QueryJSON> = {};
     let wait = waits(opts);
     for (;;) {
       const n = Math.min(MAX_PAGE, (limit ?? Infinity) - docs.size);
-      const page: QueryPage = await this.db.request("POST", "/v1/query", { ...this.q, ...from, limit: n, whole: { limit }, ...wait });
+      const page: QueryPage = await this.db.request("POST", "/v1/query", { ...q, ...from, limit: n, whole: { limit }, ...wait });
       first ??= page;
       // A document that moved between two pages can be in both.
       for (const d of page.documents) if (!docs.has(d.path)) docs.set(d.path, d);
@@ -1203,7 +1270,7 @@ export class Query {
     }
   }
 
-  private async fromCache(key: string): Promise<QuerySnapshot | undefined> {
+  private async fromCache(key: string, turned: boolean): Promise<QuerySnapshot | undefined> {
     return this.db.cached(async (c) => {
       const q = await c.getQuery(key);
       if (!q) return undefined;
@@ -1212,6 +1279,7 @@ export class Query {
         const d = await c.getDoc(p);
         if (d?.data) docs.push(cachedSnapshot(d, this.db));
       }
+      if (turned) docs.reverse();
       return new QuerySnapshot(docs, q.readAt, docs.map((doc) => ({ type: "added", doc })), undefined, true);
     });
   }
@@ -1228,7 +1296,7 @@ export class Query {
    * moves in the window before the server confirms it, with
    * hasPendingWrites. When the window is full, a document that would sort
    * after its last server document is left out until the server says what
-   * comes before it. Queries with a startAt or startAfter cursor wait for
+   * comes before it. Queries that begin or end at a document wait for
    * the server. A call comes when the documents or their data change; with
    * includeMetadataChanges, also when only versions or hasPendingWrites do.
    */
@@ -1244,7 +1312,7 @@ export class Query {
     let shown: DocumentSnapshot[] = [];
     let shownKey: string | undefined;
     const meta = opts.includeMetadataChanges === true;
-    const q = this.q;
+    const { q, turned } = this.sent();
     const compensate = !q.startAt && !q.startAfter;
     const scoped = (path: string) => inScope(q, path);
 
@@ -1287,7 +1355,7 @@ export class Query {
     };
 
     const emit = () => {
-      const v = view();
+      const v = turned ? view().slice().reverse() : view();
       const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.raw(), d.types] : [d.path, d.raw(), d.types])));
       if (key === shownKey) return;
       // From what the app was shown, not from what the server sent: a local

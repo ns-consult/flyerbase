@@ -157,6 +157,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
+- `@flyerbase/web` and `@flyerbase/web-firestore` have `limitToLast`, `endBefore` and `endAt`, and a
+  query can start or end at a document on screen, so a chat shows its newest and pages back
+  ([sdk/web/README.md](sdk/web/README.md)).
 - `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
   and `set` with `merge`, and `@flyerbase/web-firestore` takes them on both sides
   ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))
