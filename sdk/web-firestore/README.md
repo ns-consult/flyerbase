@@ -24,6 +24,14 @@ const data = seam({
 export const posts = () => data.store("posts").collection("posts");
 ```
 
+The package isn't on npm yet. Build it and the web SDK from a clone of this repository, and
+install both in your app beside `firebase`:
+
+```sh
+for d in web web-firestore; do (cd flyerbase/sdk/$d && npm ci && npm run build && npm pack --pack-destination "$OLDPWD"); done
+npm install ./flyerbase-web-*.tgz firebase
+```
+
 ## The surface
 
 `DataStore` is what both sides provide: `doc`, `collection`, `collectionGroup`, `where`,
@@ -32,11 +40,21 @@ export const posts = () => data.store("posts").collection("posts");
 `Flyerbase` client satisfies it as is; `firestoreAdapter(firestore)` provides
 it over Firestore.
 
-- **Values read** are mapped as the [Firebase bridge](../../migrate/firebase-bridge/README.md)
-  maps them: Timestamp to an RFC 3339 string with nanoseconds, GeoPoint to
-  `{latitude, longitude}`, a reference to its path, Bytes to base64. Pass
-  `fromFirestore` and `toFirestore` to map differently. Values written go as
-  they are by default.
+- **Values** have the same form from either store: a time is a `Timestamp`, a
+  place a `GeoPoint` and bytes are `Bytes`, all from `@flyerbase/web`, and a
+  reference has `path`, `id` and `get()`. Change the imports of these classes
+  once, when a slice moves behind the seam, and nothing changes when its flag
+  flips. Writes and filters on both sides take these values and Firebase's own,
+  so code that still makes a Firebase `Timestamp` goes on working. Vectors are
+  the map that Firestore stores, and `NaN` and the infinities are read as `null`,
+  as the [Firebase bridge](../../migrate/firebase-bridge/README.md) copies them.
+  Pass `fromFirestore` and `toFirestore` to map documents differently.
+- **A reference in a document** belongs to the store that the document came from.
+  To follow it through the seam, take its path:
+  `data.store("users").doc(post.author.path)`.
+- **`serverTimestamp()`, `increment()` and the like** are Firebase's: the
+  adapter takes them, and a write to Flyerbase with one is an error. Write
+  `Timestamp.now()`, or count in a transaction, before a slice's writes flip.
 - **Errors** are `FlyerbaseError`s with the matching status, so `e.conflict`
   (409: already exists, aborted) and `e.status === 404` work on both sides.
 - **Versions.** The web SDK has no update time, so a Firestore snapshot's

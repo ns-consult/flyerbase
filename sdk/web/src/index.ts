@@ -368,7 +368,13 @@ interface DocJSON {
 const toSnapshot = (d: DocJSON, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, false, false, d.types, db);
 const cachedSnapshot = (d: CachedDoc, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, true, false, d.types, db);
 const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.raw(), version: s.version, ...(s.types && { types: s.types }) });
-const isRef = (v: unknown): v is RefLike => v instanceof DocumentReference;
+/** A reference of this SDK, of @flyerbase/web-firestore (by its methods, which no data has) or of Firebase. */
+const isRef = (v: unknown): v is RefLike => {
+  if (v instanceof DocumentReference) return true;
+  const o = v as { path?: unknown; set?: unknown; onSnapshot?: unknown; type?: unknown; firestore?: unknown; withConverter?: unknown } | null;
+  if (o === null || typeof o !== "object" || typeof o.path !== "string") return false;
+  return (typeof o.set === "function" && typeof o.onSnapshot === "function") || (o.type === "document" && typeof o.withConverter === "function");
+};
 /** A write's data in the Data API's form, with its type map if it has one. */
 function encodeWrite(data: Data, update = false): { data: Data; types?: TypeMap } {
   const e = encodeData(data, isRef, update);

@@ -4,19 +4,21 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeApp, deleteApp, type FirebaseApp } from "firebase/app";
 import {
-  Bytes,
-  GeoPoint,
-  Timestamp,
+  Bytes as FsBytes,
+  GeoPoint as FsGeoPoint,
+  Timestamp as FsTimestamp,
   connectFirestoreEmulator,
   doc as fsDoc,
   getDoc,
   getFirestore,
+  serverTimestamp,
   setDoc,
   terminate,
+  vector,
   type Firestore,
 } from "firebase/firestore";
-import { Flyerbase, FlyerbaseError } from "@flyerbase/web";
-import { firestoreAdapter, seam, type DataStore, type DocSnap, type QuerySnap } from "../src/index.js";
+import { Bytes, Flyerbase, FlyerbaseError, GeoPoint, Timestamp } from "@flyerbase/web";
+import { firestoreAdapter, isDocRef, seam, type Data, type DataStore, type DocSnap, type QuerySnap } from "../src/index.js";
 import { eventually, firestoreHost, pg, startEmulator, token, type Emulator } from "./emulators.js";
 
 const skip = !pg ? "set FLYERBASE_TEST_PG" : !firestoreHost ? "set FIRESTORE_EMULATOR_HOST" : false;
@@ -170,32 +172,105 @@ describe("adapter and Flyerbase answer alike", { skip }, () => {
   });
 });
 
-describe("Firestore values read as Flyerbase JSON", { skip }, () => {
-  test("Timestamp, GeoPoint, reference, Bytes, nested", async () => {
-    const app = initializeApp({ projectId: `demo-types-${process.pid}` }, `types${process.pid}`);
-    const fs = getFirestore(app);
+describe("values other than plain JSON are the same from either store", { skip }, () => {
+  let emu: Emulator;
+  let app: FirebaseApp;
+  let fs: Firestore;
+  let stores: [string, DataStore][];
+
+  before(async () => {
+    emu = await startEmulator();
+    app = initializeApp({ projectId: `demo-types-${process.pid}` }, `types${process.pid}`);
+    fs = getFirestore(app);
     const [host, port] = firestoreHost!.split(":");
     connectFirestoreEmulator(fs, host, Number(port));
-    try {
-      await setDoc(fsDoc(fs, "posts/t1"), {
-        at: new Timestamp(1766000000, 123456000),
-        where: new GeoPoint(51.5, -0.12),
-        author: fsDoc(fs, "users/u1"),
-        raw: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])),
-        nested: { list: [new Timestamp(0, 0), null] },
-      });
-      const s = await firestoreAdapter(fs).doc("posts/t1").get();
-      assert.deepEqual(s.data(), {
-        at: "2025-12-17T19:33:20.123456000Z",
-        where: { latitude: 51.5, longitude: -0.12 },
-        author: "users/u1",
-        raw: "AQID",
-        nested: { list: ["1970-01-01T00:00:00.000000000Z", null] },
-      });
-    } finally {
-      await terminate(fs);
-      await deleteApp(app);
+    stores = [
+      ["flyerbase", new Flyerbase({ url: emu.url, token: token({ sub: "types-test", kind: "workload", roles: ["test"] }) })],
+      ["firestore", firestoreAdapter(fs)],
+    ];
+  });
+  after(async () => {
+    if (fs) await terminate(fs);
+    if (app) await deleteApp(app);
+    await emu?.stop();
+  });
+
+  const at = new Timestamp(1766000000, 123456000);
+  const bytes = new Uint8Array([1, 2, 3]);
+  const check = (name: string, d: Data | undefined) => {
+    assert.ok(d, name);
+    assert.ok(d.at instanceof Timestamp && d.at.isEqual(at), `${name}: at`);
+    assert.ok(d.where instanceof GeoPoint && d.where.isEqual(new GeoPoint(51.5, -0.12)), `${name}: where`);
+    assert.ok(d.raw instanceof Bytes && d.raw.isEqual(Bytes.fromUint8Array(bytes)), `${name}: raw`);
+    assert.ok(isDocRef(d.author), `${name}: author`);
+    assert.equal(d.author.path, "table/u1", name);
+    assert.equal(d.author.id, "u1", name);
+    const list = (d.nested as { list: unknown[] }).list;
+    assert.ok(list[0] instanceof Timestamp && list[0].toMillis() === 0, `${name}: in a list`);
+    assert.equal(list[1], null, name);
+    assert.deepEqual(d.near, { __type__: "__vector__", value: [1, 2.5] }, `${name}: near`);
+  };
+
+  // Both SDKs' classes, in both stores: an app that moves over has some of each.
+  const kinds: [string, (db: DataStore) => Data][] = [
+    ["the web SDK's", (db) => ({ at, where: new GeoPoint(51.5, -0.12), author: db.doc("table/u1"), raw: Bytes.fromUint8Array(bytes), nested: { list: [new Timestamp(0, 0), null] }, near: { __type__: "__vector__", value: [1, 2.5] } })],
+    ["Firebase's", () => ({ at: new FsTimestamp(1766000000, 123456000), where: new FsGeoPoint(51.5, -0.12), author: fsDoc(fs, "table/u1"), raw: FsBytes.fromUint8Array(bytes), nested: { list: [new FsTimestamp(0, 0), null] }, near: vector([1, 2.5]) })],
+    ["the other store's", (db) => ({ at, where: new GeoPoint(51.5, -0.12), author: stores.find(([, s]) => s !== db)![1].doc("table/u1"), raw: bytes, nested: { list: [new Date(0), null] }, near: vector([1, 2.5]) })],
+  ];
+  for (const [k, [whose, data]] of kinds.entries()) {
+    test(`${whose} values are written, read, heard and filtered with`, async () => {
+      for (const [name, db] of stores) {
+        const coll = db.collection(`table/t${k}/items`);
+        const d = data(db);
+        await coll.doc("a").set(d);
+        check(name, (await eventually(() => coll.doc("a").get(), (s) => s.exists)).data());
+        const heard = await new Promise<Data | undefined>((resolve, reject) => {
+          const stop = coll.doc("a").onSnapshot((s) => { if (s.exists) { resolve(s.data()); queueMicrotask(() => stop()); } }, reject);
+        });
+        check(`${name}, heard`, heard);
+
+        // What was read can be written again as it is.
+        await coll.doc("b").create(heard!);
+        check(`${name}, again`, (await eventually(() => coll.doc("b").get(), (s) => s.exists)).data());
+        await coll.doc("b").update({ "nested.list": [d.at], at: new Date(0) });
+        const b = (await eventually(() => coll.doc("b").get(), (s) => (s.get("at") as Timestamp).toMillis() === 0)).data()!;
+        assert.ok(((b.nested as { list: unknown[] }).list[0] as Timestamp).isEqual(at), `${name}: updated in a map`);
+
+        const found = async (q: { get(): Promise<QuerySnap> }) => (await q.get()).docs.map((x) => x.id);
+        await eventually(() => found(coll.where("at", "==", d.at)), (ids) => ids.join() === "a");
+        assert.deepEqual(await found(coll.where("at", ">", new Date(1))), ["a"], `${name}: later`);
+        assert.deepEqual(await found(coll.where("author", "==", d.author)), ["a", "b"], `${name}: by reference`);
+        assert.deepEqual(await found(coll.where({ or: [{ field: "at", op: "in", value: [d.at] }, { field: "at", op: "==", value: new Timestamp(0, 0) }] })), ["a", "b"], `${name}: or`);
+      }
+    });
+  }
+
+  test("what data() gives may be changed", async () => {
+    for (const [name, db] of stores) {
+      const ref = db.doc("table/change");
+      await ref.set({ m: { list: [at] } });
+      const s = await eventually(() => ref.get(), (s) => s.exists);
+      (s.data()!.m as { list: unknown[] }).list.push(1);
+      assert.equal((s.data()!.m as { list: unknown[] }).list.length, 1, name);
     }
+  });
+
+  test("Firestore takes serverTimestamp(), Flyerbase refuses it and says why", async () => {
+    const data = { m: { at: serverTimestamp() } };
+    const [[, flyerbase], [, firestore]] = stores;
+    await firestore.doc("table/now").set(data);
+    assert.ok(((await firestore.doc("table/now").get()).get("m.at") as Timestamp).toMillis() > 1.7e12);
+    await assert.rejects(async () => flyerbase.doc("table/now").set(data), /serverTimestamp\(\) of Firebase can't be written/);
+  });
+
+  test("fromFirestore and toFirestore can map differently", async () => {
+    const texts = firestoreAdapter(fs, {
+      fromFirestore: (_, d) => ({ at: (d.at as FsTimestamp).toDate().toISOString() }),
+      toFirestore: (_, d) => ({ at: FsTimestamp.fromDate(new Date(d.at as string)) }),
+    });
+    await texts.doc("table/texts").set({ at: "2026-01-02T03:04:05.000Z" });
+    assert.deepEqual((await texts.doc("table/texts").get()).data(), { at: "2026-01-02T03:04:05.000Z" });
+    assert.ok((await stores[1][1].doc("table/texts").get()).get("at") instanceof Timestamp);
   });
 });
 

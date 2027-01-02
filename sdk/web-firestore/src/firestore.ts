@@ -1,7 +1,7 @@
 // firestoreAdapter: the DataStore surface over firebase/firestore, so the
 // app's call sites already speak the Flyerbase shape before a slice moves.
 import {
-  Bytes,
+  Bytes as FsBytes,
   DocumentReference as FsDocRef,
   FieldPath as FsFieldPath,
   and as fsAnd,
@@ -13,8 +13,9 @@ import {
   documentId as fsDocumentId,
   or as fsOr,
   FirestoreError,
-  GeoPoint,
-  Timestamp,
+  GeoPoint as FsGeoPoint,
+  Timestamp as FsTimestamp,
+  VectorValue,
   collection as fsCollection,
   collectionGroup as fsCollectionGroup,
   deleteDoc,
@@ -32,6 +33,7 @@ import {
   startAfter as fsStartAfter,
   startAt as fsStartAt,
   updateDoc,
+  vector,
   waitForPendingWrites,
   where as fsWhere,
   writeBatch,
@@ -45,7 +47,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { FlyerbaseError, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
+import { Bytes, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import type {
   Batch,
@@ -68,10 +70,11 @@ import type {
 export interface FirestoreAdapterOptions {
   /**
    * Maps a document read from Firestore to Flyerbase data. Default:
-   * fromFirestore, the mapping the Firebase bridge uses.
+   * fromFirestore, the mapping the Firebase bridge uses, with references of
+   * this store.
    */
   fromFirestore?: (path: string, data: DocumentData) => Data;
-  /** Maps data before it is written to Firestore. Default: as is. */
+  /** Maps data before it is written to Firestore. Default: toFirestore. Values in filters are always mapped by that. */
   toFirestore?: (path: string, data: Data) => DocumentData;
   /**
    * Record a manifest of each batch or transaction that changes two or
@@ -119,32 +122,64 @@ function manifest(ops: { path: string; deleted: boolean }[], include?: (path: st
     paths: [...last.keys()],
     deletes: [...last].filter(([, d]) => d).map(([p]) => p),
     at: serverTimestamp(),
-    expireAt: Timestamp.fromMillis(Date.now() + groupTTLms),
+    expireAt: FsTimestamp.fromMillis(Date.now() + groupTTLms),
   };
 }
 
 /**
- * fromFirestore maps Firestore values to the JSON Flyerbase stores, as the
- * Firebase bridge does: Timestamp to an RFC 3339 string with nanoseconds,
- * GeoPoint to {latitude, longitude}, a reference to its path, Bytes to
- * base64.
+ * fromFirestore maps Firestore values to the web SDK's, as the Firebase bridge
+ * does, so that a field is the same from either store: Timestamp, GeoPoint and
+ * Bytes to the classes of @flyerbase/web, a vector to the map that Firestore
+ * stores, NaN and Infinity to null. ref makes a reference; without it
+ * Firebase's own stays, which both stores take in a write.
  */
-export function fromFirestore(v: unknown): unknown {
+export function fromFirestore(v: unknown, ref: (r: FsDocRef) => unknown = (r) => r): unknown {
   if (v === null || v === undefined) return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "object") return v;
-  if (v instanceof Timestamp) {
-    const whole = new Date(v.seconds * 1000).toISOString().slice(0, 19);
-    return `${whole}.${String(v.nanoseconds).padStart(9, "0")}Z`;
-  }
-  if (v instanceof GeoPoint) return { latitude: v.latitude, longitude: v.longitude };
-  if (v instanceof FsDocRef) return v.path;
-  if (v instanceof Bytes) return v.toBase64();
-  if (v instanceof Date) return v.toISOString();
-  if (Array.isArray(v)) return v.map(fromFirestore);
+  if (v instanceof FsTimestamp) return new Timestamp(v.seconds, v.nanoseconds);
+  if (v instanceof FsGeoPoint) return new GeoPoint(v.latitude, v.longitude);
+  if (v instanceof FsDocRef) return ref(v);
+  if (v instanceof FsBytes) return Bytes.fromUint8Array(v.toUint8Array());
+  if (v instanceof VectorValue) return { __type__: "__vector__", value: v.toArray() };
+  if (v instanceof Date) return Timestamp.fromDate(v);
+  if (Array.isArray(v)) return v.map((x) => fromFirestore(x, ref));
   const out: Data = {};
-  for (const [k, x] of Object.entries(v)) out[k] = fromFirestore(x);
+  for (const [k, x] of Object.entries(v)) out[k] = fromFirestore(x, ref);
   return out;
+}
+
+/** A reference of any store: known by its methods, which no data has. */
+export function isDocRef(v: unknown): v is DocRef {
+  const o = v as DocRef | null;
+  return o !== null && typeof o === "object" && typeof o.path === "string" && typeof o.set === "function" && typeof o.onSnapshot === "function";
+}
+
+/**
+ * toFirestore is the way back: the web SDK's values, and references of any
+ * store, as Firestore's. Firebase's own values, serverTimestamp() and the like
+ * stay as they are.
+ */
+export function toFirestore(v: unknown, firestore: Firestore): unknown {
+  if (v === null || typeof v !== "object") return v;
+  if (v instanceof Timestamp) return new FsTimestamp(v.seconds, v.nanoseconds);
+  if (v instanceof GeoPoint) return new FsGeoPoint(v.latitude, v.longitude);
+  if (v instanceof Bytes) return FsBytes.fromUint8Array(v.toUint8Array());
+  if (v instanceof Uint8Array) return FsBytes.fromUint8Array(v);
+  if (isDocRef(v)) return fsDoc(firestore, v.path);
+  if (Array.isArray(v)) return v.map((x) => toFirestore(x, firestore));
+  const proto: unknown = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return v;
+  const o = v as Data;
+  if (o.__type__ === "__vector__" && Array.isArray(o.value)) return vector(o.value as number[]);
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, toFirestore(x, firestore)]));
+}
+
+/** Data that the caller may change: its maps and lists are new, its values can't be changed. */
+function copy(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(copy);
+  if (v === null || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype) return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
 }
 
 /** The Flyerbase status for a Firestore error code, so callers check e.conflict either way. */
@@ -200,7 +235,7 @@ class Snap implements DocSnap {
     return this.exists ? 1 : 0;
   }
   data(): Data | undefined {
-    return this.fields === undefined ? undefined : structuredClone(this.fields);
+    return this.fields === undefined ? undefined : (copy(this.fields) as Data);
   }
   get(field: string): unknown {
     let cur: unknown = this.fields;
@@ -243,10 +278,16 @@ function updateFields(fields: Data): DocumentData {
 class Adapter implements DataStore {
   constructor(
     readonly firestore: Firestore,
-    readonly from: (path: string, data: DocumentData) => Data,
-    readonly to: (path: string, data: Data) => DocumentData,
+    private readonly given: Pick<FirestoreAdapterOptions, "fromFirestore" | "toFirestore">,
     readonly recordGroups: boolean | { include?: (path: string) => boolean },
   ) {}
+
+  from(path: string, data: DocumentData): Data {
+    return this.given.fromFirestore?.(path, data) ?? (fromFirestore(data, (r) => new FsDoc(this, r)) as Data);
+  }
+  to(path: string, data: Data): DocumentData {
+    return this.given.toFirestore?.(path, data) ?? (toFirestore(data, this.firestore) as DocumentData);
+  }
 
   /** Adds the commit's manifest to w, when groups are recorded and it changes two or more documents. */
   record(w: Writer, ops: { path: string; deleted: boolean }[]): void {
@@ -289,12 +330,7 @@ class Adapter implements DataStore {
 
 /** firestoreAdapter gives the Flyerbase data surface over a Firestore instance. */
 export function firestoreAdapter(firestore: Firestore, opts: FirestoreAdapterOptions = {}): DataStore {
-  return new Adapter(
-    firestore,
-    opts.fromFirestore ?? ((_, d) => fromFirestore(d) as Data),
-    opts.toFirestore ?? ((_, d) => d),
-    opts.recordGroups ?? false,
-  );
+  return new Adapter(firestore, opts, opts.recordGroups ?? false);
 }
 
 function trim(p: string): string {
@@ -468,7 +504,7 @@ class FsQueryRef implements QueryRef {
   private fsFilter(f: FilterShape): QueryFilterConstraint {
     if ("or" in f) return fsOr(...f.or.map((g) => this.fsFilter(g)));
     if ("and" in f) return fsAnd(...f.and.map((g) => this.fsFilter(g)));
-    if (f.field !== "__name__") return fsWhere(fsField(f.field), f.op, f.value);
+    if (f.field !== "__name__") return fsWhere(fsField(f.field), f.op, toFirestore(f.value, this.a.firestore));
     const id = (v: unknown) => {
       if (typeof v !== "string" || this.group) return v;
       const p = trim(v);

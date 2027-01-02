@@ -108,6 +108,26 @@ export interface RefLike {
 }
 
 /**
+ * A value of one of Firebase's classes as this SDK's, and any other as it is.
+ * They are known by their methods, which no data has: an app that moves over
+ * piece by piece still has some, and as plain maps they would be stored wrongly.
+ */
+function fromFirebase(v: unknown): unknown {
+  if (v === null || typeof v !== "object" || v instanceof Timestamp || v instanceof Bytes || v instanceof GeoPoint) return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o.toDate === "function" && typeof o.seconds === "number" && typeof o.nanoseconds === "number") return new Timestamp(o.seconds, o.nanoseconds);
+  if (typeof o.toBase64 === "function" && typeof o.toUint8Array === "function") return Bytes.fromUint8Array(o.toUint8Array() as Uint8Array);
+  if (typeof o.isEqual === "function") {
+    if (typeof o.latitude === "number" && typeof o.longitude === "number") return new GeoPoint(o.latitude, o.longitude);
+    if (typeof o.toArray === "function") return { __type__: "__vector__", value: o.toArray() };
+  }
+  if (typeof o._methodName === "string" && Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) {
+    throw new Error(`${o._methodName}() of Firebase can't be written to Flyerbase: write the value itself`);
+  }
+  return v;
+}
+
+/**
  * The plain JSON form of one value and the types under it, keyed by paths
  * relative to it ("" for the value itself). isRef recognizes a document
  * reference.
@@ -115,6 +135,7 @@ export interface RefLike {
 function encodeValue(v: unknown, isRef: (v: unknown) => v is RefLike, at: string, types: TypeMap): unknown {
   const join = (seg: string) => (at === "" ? seg : `${at}.${seg}`);
   if (v instanceof Date) v = Timestamp.fromDate(v);
+  else v = fromFirebase(v);
   if (v instanceof Timestamp) {
     types[at] = "timestamp";
     return toRFC3339(v);

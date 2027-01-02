@@ -76,7 +76,9 @@ written anywhere in a document, in arrays and maps too, and in filter values
 that holds one goes to `POST /v1/batch` as a batch of one. `data()` and
 `get()` return them as `Timestamp`, `Bytes`, `GeoPoint` and
 `DocumentReference`; a `Date` comes back as a `Timestamp`, as in Firestore.
-Timestamps keep microseconds. The cache and listeners keep the type map, so
+Timestamps keep microseconds. Firebase's own classes are taken for these, for an
+app that moves over piece by piece; its `serverTimestamp()` and the like are an
+error. The cache and listeners keep the type map, so
 offline reads and local writes return the same classes.
 
 ### Large whole numbers
