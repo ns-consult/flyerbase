@@ -521,13 +521,13 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 		if len(mask) == 0 && len(w.Transforms) == 0 {
 			mask = topFields(w.Data)
 		}
-		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
+		return writeOp{kind: event.DocumentUpdated, data: nestFields(w.Data, mask), mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
 	case opMerge:
 		mask := w.UpdateMask
 		if len(mask) == 0 {
 			mask = leafPaths(w.Data)
 		}
-		return writeOp{kind: opMerge, data: w.Data, mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
+		return writeOp{kind: opMerge, data: nestFields(w.Data, mask), mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
 	case "delete":
 		if len(w.Transforms) > 0 {
 			return writeOp{}, fmt.Errorf("%w: a delete takes no transforms", ErrBadInput)

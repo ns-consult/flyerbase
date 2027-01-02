@@ -1585,7 +1585,12 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
 export function applyUpdate(data: Data, fields: Data): Data {
   const out = structuredClone(data);
   for (const [path, value] of Object.entries(fields)) {
-    const segs = path.split(".");
+    let segs: string[];
+    try {
+      segs = parseFieldPath(path);
+    } catch {
+      segs = path.split("."); // the server will refuse it
+    }
     let cur: Data = out;
     for (const seg of segs.slice(0, -1)) {
       const nextVal = cur[seg];

@@ -255,7 +255,7 @@ func (a *API) Update(ctx context.Context, p Principal, docPath string, data map[
 	if len(mask) == 0 {
 		mask = topFields(data)
 	}
-	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentUpdated, data: data, mask: mask, expect: ifVersion, traceparent: tp})
+	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentUpdated, data: nestFields(data, mask), mask: mask, expect: ifVersion, traceparent: tp})
 }
 
 // Delete removes a document.

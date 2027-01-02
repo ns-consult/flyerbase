@@ -18,7 +18,7 @@ listeners use the [realtime gateway](realtime.md), not this API.
 | `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. With `missing=rules` and imported Firestore rules, a missing document is a 403 for a caller whom the rules don't let read it. |
 | `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
-| `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
+| `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. A field inside a map may be in its map in the body (`{"a": {"b": 1}}`) or under its path, as in the mask (`{"a.b": 1}`). |
 | `DELETE` | `/v1/documents/{path}` | Delete. |
 | `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
 | `POST` | `/v1/batch` | Up to 500 writes, all or none; see [Batches and transactions](#batches-and-transactions). |
@@ -848,7 +848,8 @@ isn't enough: [Consistency across aggregates](consistency-across-aggregates.md).
 `data`) and creates the document if it does not exist, as Firestore's set with
 merge. Mask entries are field paths (backticks quote a segment that is not an
 identifier, as in queries), so `profile.name` changes one nested field and keeps
-the rest of `profile`.
+the rest of `profile`. Its value in `data` may be in its map,
+`{"profile": {"name": "Ada"}}`, or under its path, `{"profile.name": "Ada"}`.
 `ifVersion` is the per-write precondition, as `If-Match` is for single writes.
 Version 0 means the document does not exist, which a deleted document satisfies
 too, in `ifVersion` and in transaction `reads`. `ifUpdateTime` is the same with the
