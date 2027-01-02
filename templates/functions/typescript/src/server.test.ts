@@ -124,3 +124,37 @@ test("live run writes with the event as cause", async () => {
     s.close();
   }
 });
+
+test("writes keep types", async () => {
+  const at = { at: "2026-05-01T10:00:00.000000Z" };
+  const types = { at: "timestamp" };
+  const sent: unknown[] = [];
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "GET") return Response.json({ path: "events/e1", data: at, types, version: 3 });
+    sent.push([init?.method, new URL(String(input)).pathname, JSON.parse(String(init?.body))]);
+    return Response.json({});
+  }) as typeof fetch;
+  const s = server(new DataAPI("http://data", async () => "tok", f), async (_e, db) => {
+    const doc = await db.get("events/e1");
+    await db.set("copies/e1", doc!.data, doc!.types);
+    await db.update("copies/e2", doc!.data, doc!.types);
+  }).listen(0);
+  try {
+    const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+    const dry = await fetch(url, { method: "POST", headers: { ...headers, "ce-flyerbasedryrun": "true" }, body: "{}" });
+    assert.deepEqual(await dry.json(), {
+      writes: [
+        { method: "PUT", path: "copies/e1", body: at, types },
+        { method: "PATCH", path: "copies/e2", updateMask: "at", body: at, types },
+      ],
+    });
+    assert.deepEqual(sent, []);
+    await fetch(url, { method: "POST", headers, body: "{}" });
+    assert.deepEqual(sent, [
+      ["POST", "/v1/batch", { writes: [{ op: "set", path: "copies/e1", data: at, types }] }],
+      ["POST", "/v1/batch", { writes: [{ op: "update", path: "copies/e2", data: at, types, updateMask: ["at"] }] }],
+    ]);
+  } finally {
+    s.close();
+  }
+});

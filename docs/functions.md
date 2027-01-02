@@ -478,6 +478,24 @@ writes back through the Data API with its own identity, so every write it
 makes is authorized and logged, and carries the event it reacted to as its
 cause.
 
+## Times and bytes in a document
+
+JSON has no times, bytes, places or references. A document has them as texts or maps
+and says beside its fields which ones they are
+([value types](data-api.md#batches-and-transactions)). `get` of the
+[templates](../templates/functions/README.md) gives that as `types`, and an event has it in its
+data. Give it to `set` or `update` with the fields, or a date becomes a plain text for
+your app:
+
+```ts
+const order = await db.get("orders/o1");
+if (order) await db.set("archive/o1", order.data, order.types);
+await db.update("orders/o1", { paidAt: "2026-05-01T10:00:00.000000Z" }, { paidAt: "timestamp" });
+```
+
+`types` may only name fields that you write. In Go the calls are `db.Set(ctx, path, doc.Data, doc.Types)`
+and `db.Update(…)`, in Python `db.set(path, doc["data"], doc.get("types"))`.
+
 ## Dry run
 
 During a rollout with mirroring, the dispatcher also sends each event to the

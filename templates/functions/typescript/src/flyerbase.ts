@@ -20,6 +20,8 @@ export interface Doc<T = Record<string, unknown>> {
   path: string;
   data: T;
   version: number;
+  /** Names the values in data that are not plain JSON, such as {createdAt: "timestamp"}. Give them to set to keep them. */
+  types?: Record<string, string>;
 }
 
 /** A write a dry run recorded instead of sending. */
@@ -28,6 +30,8 @@ export interface Write {
   path: string;
   updateMask?: string;
   body?: unknown;
+  /** Names the values in body that are not plain JSON. */
+  types?: Record<string, string>;
 }
 
 /** A call to another service that a dry run recorded. See Data.outside. */
@@ -92,6 +96,9 @@ export function causeOf(event: CloudEvent<unknown>): Record<string, string> {
   return h;
 }
 
+/** types as a part of a Write, left out when there are none. */
+const some = (types?: Record<string, string>) => (types && Object.keys(types).length > 0 ? { types } : {});
+
 /** The Data API at baseURL. Call forEvent once per delivery. */
 export class DataAPI {
   constructor(readonly baseURL: string, readonly token: TokenSource, readonly f: typeof fetch = fetch) {}
@@ -130,19 +137,22 @@ export class Data {
 
   /** Reads a document; null when there is none. */
   async get<T = Record<string, unknown>>(path: string): Promise<Doc<T> | null> {
-    const res = await this.call("GET", path);
+    const res = await this.call("GET", `/v1/documents/${path}`);
     if (res.status === 404) return null;
     return (await res.json()) as Doc<T>;
   }
 
-  /** Replaces or creates the document at path. */
-  set(path: string, fields: Record<string, unknown>): Promise<void> {
-    return this.write({ method: "PUT", path, body: fields });
+  /**
+   * Replaces or creates the document at path. types names the values that are
+   * not plain JSON, as a Doc's types do; without it a time becomes a plain text.
+   */
+  set(path: string, fields: Record<string, unknown>, types?: Record<string, string>): Promise<void> {
+    return this.write({ method: "PUT", path, body: fields, ...some(types) });
   }
 
-  /** Sets the given fields of the document at path and leaves the rest. */
-  update(path: string, fields: Record<string, unknown>): Promise<void> {
-    return this.write({ method: "PATCH", path, updateMask: Object.keys(fields).sort().join(","), body: fields });
+  /** Sets the given fields of the document at path and leaves the rest. types is as in set, for the given fields only. */
+  update(path: string, fields: Record<string, unknown>, types?: Record<string, string>): Promise<void> {
+    return this.write({ method: "PATCH", path, updateMask: Object.keys(fields).sort().join(","), body: fields, ...some(types) });
   }
 
   /** Deletes the document at path. */
@@ -167,14 +177,22 @@ export class Data {
       this.writes.push(w);
       return;
     }
-    const res = await this.call(w.method, w.path, w.updateMask, w.body);
+    const mask = w.updateMask ? `?updateMask=${encodeURIComponent(w.updateMask)}` : "";
+    // Only a batch takes the types of values, so a write that has some goes as a batch of one.
+    const res = w.types
+      ? await this.call("POST", "/v1/batch", {
+          writes: [{
+            path: w.path, data: w.body, types: w.types,
+            ...(w.method === "PATCH" ? { op: "update", updateMask: w.updateMask?.split(",") } : { op: "set" }),
+          }],
+        })
+      : await this.call(w.method, `/v1/documents/${w.path}${mask}`, w.body);
     if (res.status === 404) throw new HTTPError(404, `${w.method} ${w.path}: not found`);
   }
 
-  private async call(method: string, path: string, mask?: string, body?: unknown): Promise<Response> {
+  private async call(method: string, path: string, body?: unknown): Promise<Response> {
     if (!this.api) throw new Error("flyerbase: FLYERBASE_DATA_URL is not set");
-    const q = mask ? `?updateMask=${encodeURIComponent(mask)}` : "";
-    const res = await this.api.f(`${this.api.baseURL}/v1/documents/${path}${q}`, {
+    const res = await this.api.f(`${this.api.baseURL}${path}`, {
       method,
       headers: {
         ...(method === "GET" ? {} : this.cause),

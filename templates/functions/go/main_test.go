@@ -172,3 +172,47 @@ func TestLiveRunWritesWithCause(t *testing.T) {
 		t.Errorf("updateMask %q", got)
 	}
 }
+
+// bodies is a Data API that has one document with a time and keeps the writes' bodies.
+type bodies struct{ got []string }
+
+func (b *bodies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, `{"path":"events/e1","data":{"at":"2026-05-01T10:00:00.000000Z"},"types":{"at":"timestamp"},"version":3}`)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	b.got = append(b.got, r.Method+" "+r.URL.Path+" "+r.Header.Get("Ce-Causationid")+" "+string(body))
+}
+
+func TestWritesKeepTypes(t *testing.T) {
+	fake := &bodies{}
+	api := httptest.NewServer(fake)
+	defer api.Close()
+	client := &DataAPI{BaseURL: api.URL, Client: api.Client(), Token: func(context.Context) (string, error) { return "tok", nil }}
+	copied := func(ctx context.Context, _ cloudevents.Event, db *Data) cloudevents.Result {
+		doc, err := db.Get(ctx, "events/e1")
+		if err != nil {
+			return err
+		}
+		if err := db.Set(ctx, "copies/e1", doc.Data, doc.Types); err != nil {
+			return err
+		}
+		return db.Update(ctx, "copies/e2", doc.Data, doc.Types)
+	}
+	srv := serve(t, client, copied)
+	dry, _ := io.ReadAll(post(t, srv, `{}`, map[string]string{"ce-flyerbasedryrun": "true"}).Body)
+	if want := `{"writes":[{"method":"PUT","path":"copies/e1","body":{"at":"2026-05-01T10:00:00.000000Z"},"types":{"at":"timestamp"}},` +
+		`{"method":"PATCH","path":"copies/e2","updateMask":"at","body":{"at":"2026-05-01T10:00:00.000000Z"},"types":{"at":"timestamp"}}]}`; string(dry) != want {
+		t.Errorf("dry run\n%s, want\n%s", dry, want)
+	}
+	post(t, srv, `{}`, nil)
+	pre := "POST /v1/batch " + eventHeaders["ce-id"] + " "
+	want := []string{
+		pre + `{"writes":[{"data":{"at":"2026-05-01T10:00:00.000000Z"},"op":"set","path":"copies/e1","types":{"at":"timestamp"}}]}`,
+		pre + `{"writes":[{"data":{"at":"2026-05-01T10:00:00.000000Z"},"op":"update","path":"copies/e2","types":{"at":"timestamp"},"updateMask":["at"]}]}`,
+	}
+	if strings.Join(fake.got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("sent\n%s, want\n%s", strings.Join(fake.got, "\n"), strings.Join(want, "\n"))
+	}
+}

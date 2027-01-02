@@ -38,6 +38,13 @@
           "body": {
             "type": "object",
             "description": "The document fields a PUT or PATCH sends."
+          },
+          "types": {
+            "type": "object",
+            "description": "The values in body that are not plain JSON, by field path, such as {\"createdAt\": \"timestamp\"}.",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         }
       }
