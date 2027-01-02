@@ -157,6 +157,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
+- `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
+  and `set` with `merge`, and `@flyerbase/web-firestore` takes them on both sides
+  ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))
 - An app that switches between Firestore and Flyerbase with `@flyerbase/web-firestore` gets times,
   places, bytes and references in the same form from both, as `@flyerbase/web`'s classes, and may
   write Firebase's to either. The Firestore side gave plain texts before; pass `fromFirestore` to keep them
@@ -250,6 +253,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   Go SDKs, a function or an agent's `data_update`, removed the field instead of changing it. It
   changes it now, with the clients you have: only the Data API needs the new version. Fields
   lost that way can be read from the document's history.
+- Adding to or removing from a list with `arrayUnion` or `arrayRemove`, with Firebase's SDKs too, turned the
+  timestamps, references and other typed values that were in the list into plain text. They stay what they
+  are. An element of `arrayUnion` in the Data API may have types now
 - Any other large request that met a dead replica got a `507`, which also means that the storage
   is full. It gets a `503` now that says it can be sent again.
 - The reverse bridge of a Firebase migration, when it keeps transactions whole, never wrote a document back

@@ -5,7 +5,7 @@ import { FlyerbaseError, newId } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
 import { isDocRef } from "./firestore.js";
-import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
+import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 /** A write that has no answer yet. */
 export interface OutstandingWrite {
@@ -279,7 +279,7 @@ class LiveDoc implements DocRef {
   create(data: Data): Promise<WriteAck> {
     return this.write((r) => r.create(data));
   }
-  set(data: Data, opts?: WriteOptions): Promise<WriteAck> {
+  set(data: Data, opts?: SetOptions): Promise<WriteAck> {
     return this.write((r) => r.set(data, opts));
   }
   update(fields: Data, opts?: WriteOptions): Promise<WriteAck> {
@@ -386,7 +386,7 @@ class LiveBatch implements Batch {
   create(ref: DocRef, data: Data): this {
     return this.op(ref, (b, r) => b.create(r, data));
   }
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this {
+  set(ref: DocRef, data: Data, opts?: SetOptions): this {
     return this.op(ref, (b, r) => b.set(r, data, opts));
   }
   update(ref: DocRef, fields: Data, opts?: WriteOptions): this {
@@ -440,7 +440,7 @@ class LiveTx implements Tx {
     this.t.create(this.ref(ref, true), data);
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this {
+  set(ref: DocRef, data: Data, opts?: SetOptions): this {
     this.t.set(this.ref(ref, true), data, opts);
     return this;
   }

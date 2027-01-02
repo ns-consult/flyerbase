@@ -102,6 +102,18 @@ function fromRFC3339(s: string): Timestamp | undefined {
   return new Timestamp(ms / 1000, Number((m[2] ?? "").padEnd(9, "0")));
 }
 
+/**
+ * What a write may have in place of a value, in any map of its data: made by
+ * serverTimestamp(), increment(), arrayUnion(), arrayRemove() and deleteField().
+ */
+export class FieldValue {
+  /** @internal */
+  constructor(
+    readonly op: "serverTimestamp" | "increment" | "arrayUnion" | "arrayRemove" | "deleteField",
+    readonly operand?: number | unknown[],
+  ) {}
+}
+
 /** Something that encodes as a document reference: its path. */
 export interface RefLike {
   readonly path: string;
@@ -114,6 +126,7 @@ export interface RefLike {
  */
 function fromFirebase(v: unknown): unknown {
   if (v === null || typeof v !== "object" || v instanceof Timestamp || v instanceof Bytes || v instanceof GeoPoint) return v;
+  if (v instanceof FieldValue) throw new Error(`${v.op}() can't be in a list or a filter`);
   const o = v as Record<string, unknown>;
   if (typeof o.toDate === "function" && typeof o.seconds === "number" && typeof o.nanoseconds === "number") return new Timestamp(o.seconds, o.nanoseconds);
   if (typeof o.toBase64 === "function" && typeof o.toUint8Array === "function") return Bytes.fromUint8Array(o.toUint8Array() as Uint8Array);
@@ -122,7 +135,8 @@ function fromFirebase(v: unknown): unknown {
     if (typeof o.toArray === "function") return { __type__: "__vector__", value: o.toArray() };
   }
   if (typeof o._methodName === "string" && Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) {
-    throw new Error(`${o._methodName}() of Firebase can't be written to Flyerbase: write the value itself`);
+    const inList = o._methodName === "serverTimestamp" || o._methodName === "deleteField";
+    throw new Error(inList ? `${o._methodName}() can't be in a list or a filter` : `${o._methodName}() of Firebase: take ${o._methodName}() of @flyerbase/web`);
   }
   return v;
 }
@@ -132,7 +146,7 @@ function fromFirebase(v: unknown): unknown {
  * relative to it ("" for the value itself). isRef recognizes a document
  * reference.
  */
-function encodeValue(v: unknown, isRef: (v: unknown) => v is RefLike, at: string, types: TypeMap): unknown {
+export function encodeValue(v: unknown, isRef: (v: unknown) => v is RefLike, at: string, types: TypeMap): unknown {
   const join = (seg: string) => (at === "" ? seg : `${at}.${seg}`);
   if (v instanceof Date) v = Timestamp.fromDate(v);
   else v = fromFirebase(v);

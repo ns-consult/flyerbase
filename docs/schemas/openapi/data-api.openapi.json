@@ -1848,6 +1848,10 @@
           },
           "value": {
             "description": "A number for increment, maximum and minimum; an array for arrayUnion and arrayRemove; absent for serverTimestamp."
+          },
+          "types": {
+            "$ref": "#/components/schemas/TypeMap",
+            "description": "For arrayUnion and arrayRemove: the types of what is in value, by the path from it, such as value.0.at."
           }
         }
       },

@@ -25,6 +25,8 @@ export {
   type UploadData,
   type UploadOptions,
 } from "./storage.js";
+import { takeFieldValues, transformed, wireTransform, withResults, type Transform } from "./field-values.js";
+export { arrayRemove, arrayUnion, deleteField, increment, serverTimestamp, FieldValue, type Transform } from "./field-values.js";
 import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
 
 export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
@@ -183,11 +185,21 @@ export interface WriteResult {
   version: number;
   eventId: string;
   rulesetRevision: string;
+  /** What the write's transforms came to, in their order; null for lists. */
+  transformResults?: unknown[];
 }
 
 export interface WriteOptions {
   /** The version the document must have (0: it must not exist). */
   ifVersion?: number;
+}
+
+export interface SetOptions extends WriteOptions {
+  /**
+   * Write only the fields that the data has, in its maps too, and keep the
+   * others; creates the document if it isn't there.
+   */
+  merge?: boolean;
 }
 
 export class DocumentSnapshot {
@@ -375,11 +387,39 @@ const isRef = (v: unknown): v is RefLike => {
   if (o === null || typeof o !== "object" || typeof o.path !== "string") return false;
   return (typeof o.set === "function" && typeof o.onSnapshot === "function") || (o.type === "document" && typeof o.withConverter === "function");
 };
-/** A write's data in the Data API's form, with its type map if it has one. */
-function encodeWrite(data: Data, update = false): { data: Data; types?: TypeMap } {
-  const e = encodeData(data, isRef, update);
-  return Object.keys(e.types).length > 0 ? e : { data: e.data };
+/** A write's data in the Data API's form, with its type map and transforms if it has any. */
+function encodeWrite<O extends "create" | "set" | "update" | "merge">(op: O, data: Data): { op: O; data: Data; types?: TypeMap; transforms?: Transform[] } {
+  const taken = takeFieldValues(op, data, isRef);
+  const e = encodeData(taken.data, isRef, op === "update" || op === "merge");
+  return {
+    op,
+    data: e.data,
+    ...(Object.keys(e.types).length > 0 && { types: e.types }),
+    ...(taken.transforms.length > 0 && { transforms: taken.transforms }),
+  };
 }
+
+const setOp = (opts: SetOptions) => (opts.merge ? "merge" : "set");
+
+/** The write as /v1/batch takes it. */
+function wireWrite(w: PendingWrite & { ifVersion?: number | "previous" }): BatchWriteJSON {
+  const byPath = w.op === "update" || w.op === "merge";
+  return {
+    op: w.op,
+    path: w.path,
+    ...(w.data && { data: byPath ? applyUpdate({}, w.data) : w.data }),
+    ...(byPath && { updateMask: Object.keys(w.data ?? {}) }),
+    ...(w.types && { types: w.types }),
+    ...(w.transforms && { transforms: w.transforms.map(wireTransform) }),
+    ...(typeof w.ifVersion === "number" && { ifVersion: w.ifVersion }),
+  };
+}
+
+/** The write with the values that its transforms came to. */
+const answered = <W extends PendingWrite>(w: W, r: WriteResult): W => (w.transforms ? { ...w, transforms: withResults(w.transforms, r.transformResults) } : w);
+
+/** A write that only counts, adds to lists or sets times: what others wrote meanwhile doesn't matter to it. */
+const onlyTransforms = (w: PendingWrite) => (w.op === "update" || w.op === "merge") && w.transforms !== undefined && Object.keys(w.data ?? {}).length === 0;
 
 /** The server could not be reached: fetch threw, as it does offline. */
 /** What a query or an aggregation waits for, as the Data API takes it. */
@@ -484,8 +524,14 @@ export class Flyerbase {
         continue;
       }
       versions.set(w.path, r.version);
-      await this.applyToCache(w, r.version);
+      await this.applyToCache(answered(w, r), r.version);
       await this.cached((c) => c.removePending(w.seq!));
+      if (onlyTransforms(w)) {
+        // Others may have written since the state that the cache has: read theirs too.
+        await this.doc(w.path)
+          .get({ source: "server", minVersion: r.version })
+          .catch(() => undefined);
+      }
       this.settle(w.seq!, r);
     }
     this.retryDelay = 1000;
@@ -524,6 +570,7 @@ export class Flyerbase {
     p.then(
       (r) => {
         local.version = r.version;
+        local.w = answered(local.w, r);
         this.prune();
         this.notify(w.path);
       },
@@ -616,7 +663,7 @@ export class Flyerbase {
 
   private async writeNow(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
     const r = await this.send(w);
-    await this.applyToCache(w, r.version);
+    await this.applyToCache(answered(w, r), r.version);
     return r;
   }
 
@@ -625,7 +672,7 @@ export class Flyerbase {
     const queued = await this.cached(async (c) => {
       const cur = await c.getDoc(w.path);
       let ifVersion: number | "previous" | undefined = w.ifVersion;
-      if (ifVersion === undefined && w.op !== "create") {
+      if (ifVersion === undefined && w.op !== "create" && !onlyTransforms(w)) {
         if ((await c.pending()).some((p) => p.path === w.path)) ifVersion = "previous";
         else if (cur) ifVersion = cur.data ? cur.version : 0;
       }
@@ -646,17 +693,9 @@ export class Flyerbase {
       ...(typeof w.ifVersion === "number" ? ifMatch({ ifVersion: w.ifVersion }) : {}),
       ...(w.key ? { "Idempotency-Key": w.key } : {}),
     };
-    if (w.types && w.op !== "delete") {
-      // Single-document writes take plain JSON; a typed one goes as a batch of one.
-      const bw: BatchWriteJSON = {
-        op: w.op,
-        path: w.path,
-        data: w.data,
-        types: w.types,
-        ...(w.op === "update" && { updateMask: Object.keys(w.data ?? {}) }),
-        ...(typeof w.ifVersion === "number" && { ifVersion: w.ifVersion }),
-      };
-      return this.request<CommitResult>("POST", "/v1/batch", { writes: [bw], ...(w.key && { idempotencyKey: w.key }) }).then((r) => r.writes[0]);
+    if (w.types || w.transforms || w.op === "merge") {
+      // Single-document writes take plain JSON; any other goes as a batch of one.
+      return this.request<CommitResult>("POST", "/v1/batch", { writes: [wireWrite(w)], ...(w.key && { idempotencyKey: w.key }) }).then((r) => r.writes[0]);
     }
     switch (w.op) {
       case "create":
@@ -677,11 +716,14 @@ export class Flyerbase {
     return this.cached(async (c) => {
       switch (w.op) {
         case "create":
-        case "set":
-          return c.putDocs([{ path: w.path, data: structuredClone(w.data), version, ...(w.types && { types: w.types }) }]);
-        case "update": {
+        case "set": {
+          const [data, types] = applyLocal(undefined, undefined, w);
+          return c.putDocs([{ path: w.path, data, version, ...(types && { types }) }]);
+        }
+        case "update":
+        case "merge": {
           const cur = await c.getDoc(w.path);
-          if (cur?.data) {
+          if (cur?.data || (cur && w.op === "merge")) {
             const [data, types] = applyLocal(cur.data, cur.types, w);
             await c.putDocs([{ path: w.path, data, version, ...(types && { types }) }]);
           }
@@ -958,17 +1000,17 @@ export class DocumentReference {
    * this and the other writes resolve once the server has the write.
    */
   create(data: Data): Promise<WriteResult> {
-    return this.db.write({ op: "create", path: this.path, ...encodeWrite(data) });
+    return this.db.write({ path: this.path, ...encodeWrite("create", data) });
   }
 
-  /** Writes the whole document, creating it if needed. */
-  set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.write({ op: "set", path: this.path, ...encodeWrite(data), ifVersion: opts.ifVersion });
+  /** Writes the whole document, creating it if needed; with merge, only the fields that the data has. */
+  set(data: Data, opts: SetOptions = {}): Promise<WriteResult> {
+    return this.db.write({ path: this.path, ...encodeWrite(setOp(opts), data), ifVersion: opts.ifVersion });
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
   update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.write({ op: "update", path: this.path, ...encodeWrite(fields, true), ifVersion: opts.ifVersion });
+    return this.db.write({ path: this.path, ...encodeWrite("update", fields), ifVersion: opts.ifVersion });
   }
 
   delete(opts: WriteOptions = {}): Promise<WriteResult> {
@@ -1178,7 +1220,7 @@ export class Query {
         let types = base?.types;
         for (const w of local) {
           if (w.path !== path) continue;
-          if (w.op === "update" && !known) continue; // can't apply to a document not seen
+          if ((w.op === "update" || w.op === "merge") && !known) continue; // can't apply to a document not seen
           [data, types] = applyLocal(data, types, w);
           known = true;
         }
@@ -1321,11 +1363,12 @@ export interface SearchResult {
 }
 
 interface BatchWriteJSON {
-  op: "create" | "set" | "update" | "delete";
+  op: PendingWrite["op"];
   path: string;
   data?: Data;
   updateMask?: string[];
   types?: TypeMap;
+  transforms?: Omit<Transform, "result">[];
   ifVersion?: number;
 }
 
@@ -1342,15 +1385,15 @@ export class WriteBatch {
   constructor(protected readonly db: Flyerbase) {}
 
   create(ref: DocumentReference, data: Data): this {
-    this.writes.push({ op: "create", path: ref.path, ...encodeWrite(data) });
+    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("create", data) }));
     return this;
   }
-  set(ref: DocumentReference, data: Data, opts: WriteOptions = {}): this {
-    this.writes.push({ op: "set", path: ref.path, ...encodeWrite(data), ifVersion: opts.ifVersion });
+  set(ref: DocumentReference, data: Data, opts: SetOptions = {}): this {
+    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite(setOp(opts), data), ifVersion: opts.ifVersion }));
     return this;
   }
   update(ref: DocumentReference, fields: Data, opts: WriteOptions = {}): this {
-    this.writes.push({ op: "update", path: ref.path, ...encodeWrite(fields, true), updateMask: Object.keys(fields), ifVersion: opts.ifVersion });
+    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("update", fields), ifVersion: opts.ifVersion }));
     return this;
   }
   delete(ref: DocumentReference, opts: WriteOptions = {}): this {
@@ -1484,13 +1527,30 @@ function applyLocal(data: Data | undefined, types: TypeMap | undefined, w: Pendi
   switch (w.op) {
     case "create":
     case "set":
-      return [structuredClone(w.data), nextTypes(w.op, types, w.types, [])];
+      [data, types] = [structuredClone(w.data), nextTypes(w.op, types, w.types, [])];
+      break;
     case "update":
-      if (data === undefined) return [undefined, undefined];
-      return [applyUpdate(data, w.data ?? {}), nextTypes("update", types, w.types, Object.keys(w.data ?? {}))];
+    case "merge":
+      if (data === undefined && w.op === "update") return [undefined, undefined];
+      [data, types] = [applyUpdate(data ?? {}, w.data ?? {}), nextTypes("update", types, w.types, Object.keys(w.data ?? {}))];
+      break;
     case "delete":
       return [undefined, undefined];
   }
+  for (const t of w.transforms ?? []) {
+    const r = transformed(t, valueAt(data, parseFieldPath(t.field)), types);
+    // What a count comes to is settled where it is first shown, as in Firestore: the server's
+    // own change can come before its answer to the write, and mustn't be counted on again.
+    if (t.op === "increment") t.result = r.value;
+    data = applyUpdate(data ?? {}, { [t.field]: r.value });
+    types = nextTypes("update", types, r.types, [t.field]);
+  }
+  return [data, types];
+}
+
+function valueAt(v: unknown, segs: string[]): unknown {
+  for (const s of segs) v = v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Data)[s] : undefined;
+  return v;
 }
 
 /** A filter with its values in the Data API's form. */

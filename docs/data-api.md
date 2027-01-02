@@ -874,7 +874,10 @@ order.
   batch, as UTC RFC 3339 with six fraction digits, so timestamps order as
   strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
-  absent), `arrayUnion` or `arrayRemove`. Whole numbers are added exactly, and a
+  absent), `arrayUnion` or `arrayRemove`. Elements that are not plain JSON are named in
+  the transform's `types`, by their path from `value`:
+  `{"field": "log", "op": "arrayUnion", "value": [{"at": "2026-01-02T03:04:05.000000Z"}], "types": {"value.0.at": "timestamp"}}`.
+  Two elements are the same if their types are too. Whole numbers are added exactly, and a
   sum past the [largest or smallest](#large-whole-numbers) becomes that one, as in
   Firestore. A field takes one transform. One that
   is in the mask too is written first, or removed if `data` has no value for

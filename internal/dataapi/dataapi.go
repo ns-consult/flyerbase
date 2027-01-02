@@ -571,7 +571,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		now = cur.Time.Truncate(time.Microsecond).Add(time.Microsecond)
 	}
 	var results []any
-	var doubles []string
+	var typed map[string]string
 	if len(op.transforms) > 0 {
 		if next == nil {
 			return prepared{}, fmt.Errorf("%w: a %s takes no transforms", ErrBadInput, action)
@@ -580,8 +580,8 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			next = maps.Clone(next)
 		}
 		masked := op.kind == event.DocumentUpdated || op.kind == opMerge
-		results, doubles = applyTypedTransforms(next, func(segs []string) string {
-			return typeBefore(segs, masked, oldTypes, op.types, op.mask)
+		results, typed = applyTypedTransforms(next, func(segs []string) map[string]string {
+			return typesBefore(segs, masked, oldTypes, op.types, op.mask)
 		}, op.types, op.transforms, now)
 	}
 	var types map[string]string
@@ -601,11 +601,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if types, err = nextTypes(tk, oldTypes, op.types, op.mask, op.transforms); err != nil {
 			return prepared{}, err
 		}
-		for _, k := range doubles {
+		for k, t := range typed {
 			if types == nil {
 				types = map[string]string{}
 			}
-			types[k] = TypeDouble
+			types[k] = t
 		}
 		if err := checkTypes(next, types); err != nil {
 			return prepared{}, err

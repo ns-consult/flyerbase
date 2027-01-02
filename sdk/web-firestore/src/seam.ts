@@ -2,7 +2,7 @@
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
 import { newId } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
-import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
+import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 export interface SeamOptions {
   flyerbase: DataStore;
@@ -96,7 +96,7 @@ class SplitDoc implements DocRef {
   create(data: Data): Promise<WriteAck> {
     return this.w.create(data);
   }
-  set(data: Data, opts?: WriteOptions): Promise<WriteAck> {
+  set(data: Data, opts?: SetOptions): Promise<WriteAck> {
     return this.w.set(data, opts);
   }
   update(fields: Data, opts?: WriteOptions): Promise<WriteAck> {
@@ -165,7 +165,7 @@ class SplitBatch implements Batch {
     this.b.create(writeRef(ref), data);
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this {
+  set(ref: DocRef, data: Data, opts?: SetOptions): this {
     this.b.set(writeRef(ref), data, opts);
     return this;
   }
@@ -192,7 +192,7 @@ class SplitTx implements Tx {
     this.t.create(writeRef(ref), data);
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this {
+  set(ref: DocRef, data: Data, opts?: SetOptions): this {
     this.t.set(writeRef(ref), data, opts);
     return this;
   }

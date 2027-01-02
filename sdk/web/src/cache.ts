@@ -4,6 +4,8 @@
 import type { Data } from "./index.js";
 
 /** A document as last seen: data is undefined when it does not exist. */
+import type { Transform } from "./field-values.js";
+
 export interface CachedDoc {
   path: string;
   data?: Data;
@@ -23,11 +25,14 @@ export interface CachedQuery {
 export interface PendingWrite {
   /** Set by the cache: the order writes are sent in. */
   seq?: number;
-  op: "create" | "set" | "update" | "delete";
+  op: "create" | "set" | "update" | "merge" | "delete";
   path: string;
+  /** The data. Of an update or a merge, by field path, with undefined for a field to remove. */
   data?: Data;
   /** The type map of data (ADR-0016), when it has values that are not plain JSON. */
   types?: Record<string, string>;
+  /** What the write does to fields by what they hold at the commit, such as counting. */
+  transforms?: Transform[];
   /**
    * The If-Match precondition: the version the write was based on (0: the
    * document must not exist), or "previous" for the version the previous
