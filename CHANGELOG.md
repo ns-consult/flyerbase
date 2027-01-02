@@ -157,6 +157,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   ([Look after users](migrate/firebase-bridge/README.md#look-after-users-from-server-code)).
 - `getFunctions().taskQueue()` of the bridge kit adds tasks from server code to Flyerbase's queues, under Firebase's
   names for the functions ([Run it when a task is dispatched](migrate/firebase-bridge/README.md#run-it-when-a-task-is-dispatched)).
+- An app that switches between Firestore and Flyerbase with `@flyerbase/web-firestore` gets times,
+  places, bytes and references in the same form from both, as `@flyerbase/web`'s classes, and may
+  write Firebase's to either. The Firestore side gave plain texts before; pass `fromFirestore` to keep them
 - The bridge kit's backfill and checks also run against `flyerbase-emulator`, to try the copy of a Firebase project
   before there is a cluster
   ([Try the copy on your computer](migrate/firebase-bridge/README.md#try-the-copy-on-your-computer)).

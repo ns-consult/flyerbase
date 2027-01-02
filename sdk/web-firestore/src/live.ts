@@ -4,6 +4,7 @@
 import { FlyerbaseError, newId } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
+import { isDocRef } from "./firestore.js";
 import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 /** A write that has no answer yet. */
@@ -364,8 +365,8 @@ function since(last: QuerySnap, snap: QuerySnap): QuerySnap {
   return { docs, changes, nextCursor, size, empty, fromCache };
 }
 
-/** JSON with sorted keys. */
-const stable = (v: unknown) => JSON.stringify(v, (_, x: unknown) => (x !== null && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+/** JSON with sorted keys, and references by their path. */
+const stable = (v: unknown) => JSON.stringify(v, (_, x: unknown) => (isDocRef(x) ? { $reference: x.path } : x !== null && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
 function liveRef(live: Live, ref: DocRef): LiveDoc {
   if (ref instanceof LiveDoc && ref.store.live === live) return ref;

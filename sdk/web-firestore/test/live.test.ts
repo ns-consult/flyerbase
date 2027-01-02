@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { deleteApp, initializeApp, type FirebaseApp } from "firebase/app";
 import { connectFirestoreEmulator, disableNetwork, enableNetwork, getFirestore, terminate, type Firestore } from "firebase/firestore";
-import { Flyerbase, FlyerbaseError, memoryCache, type Cache } from "@flyerbase/web";
+import { Flyerbase, FlyerbaseError, GeoPoint, Timestamp, memoryCache, type Cache } from "@flyerbase/web";
 import { RouteChangedError, firestoreAdapter, liveSeam, type DataStore, type DocSnap, type OutstandingWrite, type QueryRef, type QuerySnap } from "../src/index.js";
 import { eventually, firestoreHost, pg, startEmulator, token, type Emulator } from "./emulators.js";
 
@@ -129,7 +129,8 @@ describe("a live seam", { skip }, () => {
       const stops = [s.doc(`${c}/a`).onSnapshot((d) => docs.push(d)), s.collection(c).orderBy("n").onSnapshot((q) => queries.push(q))];
       return { t, seam, fb, fs, docs, queries, stops, title: () => [docs.at(-1)?.get("title"), queries.at(-1)?.docs[0]?.get("title")].join() };
     });
-    await until(() => seen.every((s) => s.title() === "one,one"));
+    // Both documents: Firestore may first show the one it has from the other listener.
+    await until(() => seen.every((s) => s.title() === "one,one" && s.queries.at(-1)!.size === 2));
 
     // The first tab moves; the second one doesn't know yet.
     const flip = (i: number, on: boolean) => {
@@ -180,6 +181,23 @@ describe("a live seam", { skip }, () => {
     flip(0, true);
     await new Promise((r) => setTimeout(r, 200));
     assert.deepEqual(seen.map((s) => [s.docs.length, s.queries.length]), calls, "nothing after the end");
+  });
+
+  test("documents with a time, a place and a reference aren't changes when the side does", async () => {
+    const t = tab();
+    const rows = t.seam.store("table");
+    const coll = `table/live${n}/items`;
+    for (const id of ["a", "b"]) await both(t, `${coll}/${id}`, { at: new Timestamp(1766000000, 123456000), where: new GeoPoint(1, 2), author: rows.doc("table/u1") });
+    await eventually(() => t.flyerbase.collection(coll).get(), (q) => q.size === 2);
+    const seen: QuerySnap[] = [];
+    const stop = rows.collection(coll).onSnapshot((q) => seen.push(q), (e) => assert.fail(e));
+    await until(() => seen.at(-1)?.size === 2);
+    const before = seen.length;
+    t.flip(true);
+    await until(() => seen.length > before);
+    stop();
+    assert.deepEqual(seen.slice(before).flatMap((q) => q.changes), []);
+    assert.ok(seen.at(-1)!.docs[0].get("at") instanceof Timestamp);
   });
 
   test("old references write to the owner, and a transaction stays on one side", async () => {

@@ -31,6 +31,23 @@ describe("value types", () => {
     assert.ok(back.g instanceof GeoPoint);
   });
 
+  test("Firebase's classes are taken for this SDK's", () => {
+    // Shaped as Firebase's: the package isn't a dependency.
+    const isEqual = () => false;
+    class FsTimestamp { seconds = 5; nanoseconds = 1000; isEqual = isEqual; toDate() { return new Date(5000); } }
+    class FsGeoPoint { latitude = 1; longitude = 2; isEqual = isEqual; }
+    class FsBytes { isEqual = isEqual; toBase64() { return "AQI="; } toUint8Array() { return new Uint8Array([1, 2]); } }
+    class FsVector { isEqual = isEqual; toArray() { return [1, 2.5]; } }
+    class FsSentinel { constructor(readonly _methodName: string) {} }
+    const { data, types } = encodeData({ at: new FsTimestamp(), g: new FsGeoPoint(), b: [new FsBytes()], v: new FsVector() }, isRef);
+    assert.deepEqual(types, { at: "timestamp", g: "geopoint", "b.0": "bytes" });
+    assert.deepEqual(data, { at: "1970-01-01T00:00:05.000001Z", g: { latitude: 1, longitude: 2 }, b: ["AQI="], v: { __type__: "__vector__", value: [1, 2.5] } });
+    assert.throws(() => encodeData({ m: { at: new FsSentinel("serverTimestamp") } }, isRef), /serverTimestamp\(\) of Firebase can't be written to Flyerbase/);
+    // Data that only looks like one stays data.
+    const plain = { t: { seconds: 5, nanoseconds: 0 }, g: { latitude: 1, longitude: 2 }, s: { _methodName: "x" }, r: { path: "a/b", type: "document" } };
+    assert.deepEqual(encodeData(plain, isRef), { data: plain, types: {} });
+  });
+
   test("NaN and the infinities are doubles spelled as strings", () => {
     const d = { a: NaN, b: [1, -Infinity], c: "NaN" };
     const { data, types } = encodeData(d, isRef);
