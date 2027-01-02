@@ -163,6 +163,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Snapshots of `@flyerbase/web` and `@flyerbase/web-firestore` have `ref` and `forEach`, documents have
   `collection()`, collections have `parent`, and a listener's changes have `oldIndex` and `newIndex`,
   as Firebase's have.
+- Batches and transactions of `@flyerbase/web` go into the client's cache. Before, a change made offline to a
+  document that a batch had just written was refused once it was sent.
 - The cache of `@flyerbase/web` took a document that left a live list, such as a task that was done, for a
   deleted one: offline it was gone, and a change to it was refused later. It also kept what others had
   written out of a document after an `update()`. It reads such documents again now.

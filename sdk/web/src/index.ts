@@ -736,9 +736,22 @@ export class Flyerbase {
   /** @internal Reads a document for the cache, in the background: what the cache has may be out of date. */
   reread(path: string, minVersion: number): void {
     if (!this.cache) return;
-    void this.doc(path)
-      .get({ source: "server", minVersion })
-      .catch(() => undefined);
+    this.stale.set(path, Math.max(minVersion, this.stale.get(path) ?? 0));
+    // A batch can ask for hundreds: a few at a time.
+    if (this.rereading < 4) void this.rereadAll();
+  }
+  private readonly stale = new Map<string, number>();
+  private rereading = 0;
+  private async rereadAll(): Promise<void> {
+    this.rereading++;
+    for (let next = this.stale.entries().next(); !next.done; next = this.stale.entries().next()) {
+      const [path, minVersion] = next.value;
+      this.stale.delete(path);
+      await this.doc(path)
+        .get({ source: "server", minVersion })
+        .catch(() => undefined);
+    }
+    this.rereading--;
   }
 
   /** @internal Called by a listener when its server state moved. */
@@ -788,14 +801,20 @@ export class Flyerbase {
 
   private async writeNow(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<WriteResult> {
     const r = await this.send(w);
+    await this.confirmed(w, r, w.ifVersion);
+    inCache();
+    return r;
+  }
+
+  /** @internal Puts a write that the server has into the cache. basedOn is the version that it came right after, if that is known. */
+  async confirmed(w: PendingWrite, r: WriteResult, basedOn: number | undefined): Promise<void> {
+    if (!this.cache) return;
     const base = await this.cached((c) => c.getDoc(w.path));
     await this.applyToCache(answered(w, r), r.version);
-    inCache();
     // The cache has the rest of the document as it was seen last. Others may have
     // written since, so read theirs too, unless a listener brings it.
     const partial = w.op === "update" || w.op === "merge";
-    if (partial && base && w.ifVersion !== base.version && ![...this.watchers].some((l) => l.holds(w.path))) this.reread(w.path, r.version);
-    return r;
+    if (partial && base && basedOn !== base.version && ![...this.watchers].some((l) => l.holds(w.path))) this.reread(w.path, r.version);
   }
 
   /** Queues w and applies it to the cache; done settles when it is sent. */
@@ -1709,21 +1728,21 @@ export interface DocumentTarget<T> {
 }
 
 export class WriteBatch {
-  protected writes: BatchWriteJSON[] = [];
+  protected writes: (PendingWrite & { ifVersion?: number })[] = [];
   constructor(protected readonly db: Flyerbase) {}
 
   create<T>(ref: DocumentTarget<T>, data: WithFieldValue<T>): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("create", plainData(ref, data)) }));
+    this.writes.push({ path: ref.path, ...encodeWrite("create", plainData(ref, data)) });
     return this;
   }
   set<T>(ref: DocumentTarget<T>, data: WithFieldValue<T>): this;
   set<T>(ref: DocumentTarget<T>, data: PartialWithFieldValue<T>, opts: SetOptions | undefined): this;
   set<T>(ref: DocumentTarget<T>, data: PartialWithFieldValue<T>, opts: SetOptions = {}): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeSet(plainData(ref, data, opts), opts), ifVersion: opts.ifVersion }));
+    this.writes.push({ path: ref.path, ...encodeSet(plainData(ref, data, opts), opts), ifVersion: opts.ifVersion });
     return this;
   }
   update<T>(ref: DocumentTarget<T>, fields: Data, opts: WriteOptions = {}): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("update", fields), ifVersion: opts.ifVersion }));
+    this.writes.push({ path: ref.path, ...encodeWrite("update", fields), ifVersion: opts.ifVersion });
     return this;
   }
   delete<T>(ref: DocumentTarget<T>, opts: WriteOptions = {}): this {
@@ -1731,7 +1750,22 @@ export class WriteBatch {
     return this;
   }
   commit(): Promise<CommitResult> {
-    return this.db.request("POST", "/v1/batch", { writes: this.writes });
+    return this.send("/v1/batch", {});
+  }
+  /** seen has the versions that the documents are known to have had before. */
+  protected async send(to: string, body: object, seen?: ReadonlyMap<string, number>): Promise<CommitResult> {
+    const writes = this.writes.slice();
+    const res = await this.db.request<CommitResult>("POST", to, { ...body, writes: writes.map(wireWrite) });
+    if (this.db.cache) {
+      // All at once, but one after the other for the same document.
+      const done = new Map<string, Promise<void>>();
+      for (const [i, w] of writes.entries()) {
+        const before = done.get(w.path) ?? Promise.resolve();
+        done.set(w.path, before.then(() => this.db.confirmed(w, res.writes[i], w.ifVersion ?? seen?.get(w.path))));
+      }
+      await Promise.all(done.values());
+    }
+    return res;
   }
 }
 
@@ -1803,7 +1837,7 @@ export class Transaction extends WriteBatch {
   override commit(): Promise<CommitResult> {
     if (this.writes.length === 0) return Promise.resolve({ transactionId: "", writes: [] });
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
-    return this.db.request("POST", "/v1/transactions/commit", { reads, writes: this.writes });
+    return this.send("/v1/transactions/commit", { reads }, this.reads);
   }
 }
 
