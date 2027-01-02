@@ -46,7 +46,7 @@ const stop = db
 |---|---|
 | `doc(p).get({minVersion, consistency})` | `GET /v1/documents/{p}`; `consistency: "strong"` sees every write committed before the read, and never comes from the cache (also for `query.get`, `aggregate`, `count` and `onSnapshot`); a missing document is a snapshot with `exists` false. |
 | `create`, `set`, `update`, `delete` | `POST`, `PUT`, `PATCH ?updateMask=`, `DELETE`; `{ifVersion}` sends `If-Match`. |
-| `query.get()` | `POST /v1/query`; `nextCursor` and `startAfter` page through results. On a database with several shards, pass a page's `positions` to the next as `minPositions`. |
+| `query.get()` | `POST /v1/query`. Without a `limit` it reads every match, in pages of 1000; rules then see no `context.limit`, so one that caps the size of a list refuses it. With a `limit`, `nextCursor` and `startAfter` page through results. On a database with several shards, pass a page's `positions` to the next as `minPositions`. |
 | `where(or(filter(f, op, v), and(...)))` | OR and AND filters, nested; `documentId()` filters and orders by the document path (`where(documentId(), "in", ["a", "b"])`). |
 | `query.count({upTo})`, `query.aggregate({n: count(), total: sum(f), mean: average(f)})` | `POST /v1/aggregate`: computed in the database; `{data, readAt}`. |
 | `fieldPath(...segments)` | A field path for names that are not identifiers: `fieldPath("address", "zip code")` is ``address.`zip code` ``. |
@@ -59,8 +59,9 @@ const stop = db
 
 Listeners reconnect on their own with the last event id, so a dropped
 connection costs no new snapshot when nothing changed. A query listener
-receives the gateway's limit window: each callback has the ordered `docs` and
-the `changes` of one log event. A listener that the gateway refuses (403, 400)
+receives the gateway's limit window, or without a `limit` every match (up to 10,000,
+unless the gateway is configured otherwise): each callback has the ordered `docs` and
+the `changes` since the one before. A listener that the gateway refuses (403, 400)
 reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.

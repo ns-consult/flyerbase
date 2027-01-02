@@ -253,6 +253,15 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   Go SDKs, a function or an agent's `data_update`, removed the field instead of changing it. It
   changes it now, with the clients you have: only the Data API needs the new version. Fields
   lost that way can be read from the document's history.
+- A query without a `limit` in `@flyerbase/web`, and so behind `@flyerbase/web-firestore`, stopped at
+  100 documents without saying so. `get()` and `onSnapshot()` have every match now, as in Firestore, and
+  a `limit` may be above 1000. Rules see no `context.limit` for a query without one. `limit(0)` and a
+  filter on `undefined` are refused
+- A listener of `@flyerbase/web` could say twice that a document was removed, or that one it had not
+  shown was modified. `changes` are now always those since the last call, also after a reconnect
+- Of a query with range filters on fields it doesn't order by, those fields are ordered by name and in the
+  direction of the last `orderBy`, as in Firestore. It was the filters' order, always ascending. A
+  composite index declared for such a query may need the new order
 - Adding to or removing from a list with `arrayUnion` or `arrayRemove`, with Firebase's SDKs too, turned the
   timestamps, references and other typed values that were in the list into plain text. They stay what they
   are. An element of `arrayUnion` in the Data API may have types now

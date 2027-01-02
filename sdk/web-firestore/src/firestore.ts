@@ -442,12 +442,14 @@ class FsQueryRef implements QueryRef {
   where(field: string, op: WhereOp, value: unknown): QueryRef;
   where(f: FilterShape): QueryRef;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): QueryRef {
+    if (typeof f === "string" && value === undefined) throw new FlyerbaseError(400, `where(): the value for ${f} is undefined`);
     return this.with({ kind: "where", filter: typeof f === "string" ? { field: f, op: op!, value } : f });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): QueryRef {
     return this.with({ kind: "orderBy", field, direction });
   }
   limit(n: number): QueryRef {
+    if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limit() needs a whole number above 0, not ${n}`);
     return this.with({ kind: "limit", n });
   }
   /** cursor is a document path, as nextCursor gives it. */

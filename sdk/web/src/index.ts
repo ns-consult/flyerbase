@@ -9,7 +9,7 @@ export {
   type FlagDetails,
   type RemoteConfigOptions,
 } from "./config.js";
-import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, normalize, parseFieldPath, type FilterShape } from "./match.js";
+import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, parseFieldPath, type FilterShape } from "./match.js";
 export type { FilterShape } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
@@ -368,6 +368,16 @@ interface QueryJSON {
   limit?: number;
   startAt?: string;
   startAfter?: string;
+}
+
+/** The most documents in one answer of the Data API. */
+const MAX_PAGE = 1000;
+
+interface QueryPage {
+  documents: DocJSON[];
+  readAt: number;
+  positions?: number[];
+  nextCursor?: string;
 }
 
 interface DocJSON {
@@ -1078,13 +1088,16 @@ export class Query {
   where(field: string, op: WhereOp, value: unknown): Query;
   where(f: FilterShape): Query;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
+    refuseUndefined(typeof f === "string" ? { field: f, op: op!, value } : f);
     const next = typeof f === "string" ? { field: f, op: op!, ...encodeFilterValue(value, isRef) } : encodeFilter(f);
     return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), next] });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
     return new Query(this.db, { ...this.q, orderBy: [...(this.q.orderBy ?? []), { field, direction }] });
   }
+  /** At most the first n matches. Without a limit, get() and onSnapshot() have every match. */
   limit(n: number): Query {
+    if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limit() needs a whole number above 0, not ${n}`);
     return new Query(this.db, { ...this.q, limit: n });
   }
   /** Continues after a page: pass a QuerySnapshot's nextCursor. */
@@ -1125,7 +1138,10 @@ export class Query {
   }
 
   /**
-   * Runs the query. With a cache, a query that can't reach the server
+   * Runs the query. Without a limit it reads every match, as Firestore does,
+   * and rules see no context.limit. More than 1000 documents come in pages,
+   * each at least as new as the one before, not all from one moment. A
+   * full page of a query with a limit has a nextCursor. With a cache, a query that can't reach the server
    * returns the documents it returned last time, each in its latest cached
    * state, marked fromCache. A cached document is not checked against the
    * query again, so one that changed since may no longer match.
@@ -1139,9 +1155,9 @@ export class Query {
       if (!snap) throw new FlyerbaseError(404, "query is not in the cache");
       return snap;
     }
-    let res: { documents: DocJSON[]; readAt: number; positions?: number[]; nextCursor?: string };
+    let res: QueryPage;
     try {
-      res = await this.db.request("POST", "/v1/query", { ...this.q, ...waits(opts) });
+      res = await this.read(opts);
     } catch (e) {
       if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
         const snap = await this.fromCache(key);
@@ -1164,6 +1180,29 @@ export class Query {
     );
   }
 
+  /** The query's documents, in pages when it asks for more than one holds. */
+  private async read(opts: QueryGetOptions): Promise<QueryPage> {
+    const { limit } = this.q;
+    if (limit !== undefined && limit <= MAX_PAGE) return this.db.request("POST", "/v1/query", { ...this.q, ...waits(opts) });
+    const docs = new Map<string, DocJSON>();
+    let first: QueryPage | undefined;
+    let from: Partial<QueryJSON> = {};
+    let wait = waits(opts);
+    for (;;) {
+      const n = Math.min(MAX_PAGE, (limit ?? Infinity) - docs.size);
+      const page: QueryPage = await this.db.request("POST", "/v1/query", { ...this.q, ...from, limit: n, whole: { limit }, ...wait });
+      first ??= page;
+      // A document that moved between two pages can be in both.
+      for (const d of page.documents) if (!docs.has(d.path)) docs.set(d.path, d);
+      const full = limit !== undefined && docs.size >= limit;
+      if (!page.nextCursor || full) {
+        return { ...first, documents: [...docs.values()], nextCursor: full ? page.nextCursor : undefined };
+      }
+      from = { startAt: undefined, startAfter: page.nextCursor };
+      wait = { ...wait, ...(page.positions ? { minPositions: page.positions } : { minVersion: page.readAt }) };
+    }
+  }
+
   private async fromCache(key: string): Promise<QuerySnapshot | undefined> {
     return this.db.cached(async (c) => {
       const q = await c.getQuery(key);
@@ -1180,6 +1219,9 @@ export class Query {
   /**
    * Listens to the query. The gateway keeps the query's limit window: a
    * document that falls out of it arrives as removed, the next one as added.
+   * Without a limit it follows every match, as Firestore does. The gateway
+   * refuses more than it keeps for one listener (10,000 unless it is
+   * configured otherwise).
    *
    * This client's own writes show at once (latency compensation): the query
    * is evaluated in the client, so a written document enters, leaves or
@@ -1234,7 +1276,7 @@ export class Query {
       };
       out.sort(cmp);
       if (undecided) return docs; // array or object order values: wait for the server
-      const limit = normalize(q).limit;
+      const limit = q.limit ?? Infinity;
       if (docs.length >= limit) {
         // Past the last server document, the server may know documents
         // this client doesn't: leave those positions to it.
@@ -1244,12 +1286,13 @@ export class Query {
       return out.slice(0, limit);
     };
 
-    const emit = (serverChanges?: DocumentChange[]) => {
+    const emit = () => {
       const v = view();
       const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.raw(), d.types] : [d.path, d.raw(), d.types])));
       if (key === shownKey) return;
-      const plain = !v.some((d) => d.hasPendingWrites) && !shown.some((d) => d.hasPendingWrites);
-      const changes = serverChanges && plain ? serverChanges : diff(shown, v);
+      // From what the app was shown, not from what the server sent: a local
+      // write may have taken a document out, or put it in, before.
+      const changes = diff(shown, v, meta);
       shown = v;
       shownKey = key;
       next(new QuerySnapshot(v.slice(), readAt, changes));
@@ -1259,7 +1302,7 @@ export class Query {
       local: (path) => ready && scoped(path) && emit(),
       serverVersion: (path) => (ready && scoped(path) ? readAt : undefined),
     });
-    const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}${startsStrong(opts)}`, {
+    const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}${q.limit === undefined || q.limit > MAX_PAGE ? "&documents=all" : ""}${startsStrong(opts)}`, {
       snapshot: (d, at) => {
         docs = d;
         pending = [];
@@ -1269,8 +1312,6 @@ export class Query {
         });
         ready = true;
         readAt = at;
-        shown = [];
-        shownKey = undefined; // a new snapshot always calls back
         this.db.serverMoved();
         emit();
       },
@@ -1293,7 +1334,7 @@ export class Query {
         });
         readAt = at;
         this.db.serverMoved();
-        emit(changes);
+        emit();
       },
       sync: (seq) => {
         if (seq <= readAt) return;
@@ -1485,8 +1526,8 @@ interface Watcher {
   serverVersion(path: string): number | undefined;
 }
 
-/** The changes from a to b, matched by path. */
-function diff(a: DocumentSnapshot[], b: DocumentSnapshot[]): DocumentChange[] {
+/** The changes from a to b, matched by path; a new version of the same data is one only if metadata is asked for. */
+function diff(a: DocumentSnapshot[], b: DocumentSnapshot[], metadata: boolean): DocumentChange[] {
   const before = new Map(a.map((d) => [d.path, d]));
   const after = new Set(b.map((d) => d.path));
   const out: DocumentChange[] = [];
@@ -1494,7 +1535,7 @@ function diff(a: DocumentSnapshot[], b: DocumentSnapshot[]): DocumentChange[] {
   for (const d of b) {
     const prev = before.get(d.path);
     if (!prev) out.push({ type: "added", doc: d });
-    else if (snapshotKey(prev, true) !== snapshotKey(d, true)) out.push({ type: "modified", doc: d });
+    else if (snapshotKey(prev, metadata) !== snapshotKey(d, metadata)) out.push({ type: "modified", doc: d });
   }
   return out;
 }
@@ -1551,6 +1592,15 @@ function applyLocal(data: Data | undefined, types: TypeMap | undefined, w: Pendi
 function valueAt(v: unknown, segs: string[]): unknown {
   for (const s of segs) v = v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Data)[s] : undefined;
   return v;
+}
+
+/** JSON leaves undefined out, or makes it null, which finds other documents than the caller meant. */
+function refuseUndefined(f: FilterShape): void {
+  if ("or" in f) return f.or.forEach(refuseUndefined);
+  if ("and" in f) return f.and.forEach(refuseUndefined);
+  if (f.value === undefined || (Array.isArray(f.value) && f.value.includes(undefined))) {
+    throw new FlyerbaseError(400, `where(): the value for ${f.field} is undefined`);
+  }
 }
 
 /** A filter with its values in the Data API's form. */

@@ -34,14 +34,13 @@ export interface QueryShape {
   startAfter?: string;
 }
 
-const DEFAULT_LIMIT = 100;
 const inequality = new Set<WhereOp>(["<", "<=", ">", ">=", "!=", "not-in"]);
 
 /**
- * The query as the server runs it: default limit, fields canonical,
+ * The query as the server runs it: fields canonical,
  * document ids as paths, and inequality fields ordered.
  */
-export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & QueryShape {
+export function normalize(q: QueryShape): QueryShape {
   const orderBy = (q.orderBy ?? []).map((o) => ({ field: canonical(o.field), direction: o.direction ?? "asc" }));
   const ineq: string[] = [];
   const toPath = (v: unknown): unknown => {
@@ -59,10 +58,22 @@ export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & 
     return { field, op: f.op, value, ...(f.types && { types: f.types }) };
   };
   const where = q.where?.map(norm);
-  for (const field of ineq) {
-    if (!orderBy.some((o) => o.field === field)) orderBy.push({ field, direction: "asc" });
+  // By name, in the direction of the last order, as in Firestore.
+  const direction = orderBy.at(-1)?.direction ?? "asc";
+  for (const field of ineq.sort(compareFields)) {
+    if (!orderBy.some((o) => o.field === field)) orderBy.push({ field, direction });
   }
-  return { ...q, ...(where && { where }), orderBy, limit: q.limit || DEFAULT_LIMIT };
+  return { ...q, ...(where && { where }), orderBy };
+}
+
+/** Field paths by their names, segment by segment. */
+function compareFields(a: string, b: string): number {
+  const [x, y] = [parseFieldPath(a), parseFieldPath(b)];
+  for (let i = 0; i < x.length && i < y.length; i++) {
+    const c = compareStrings(x[i], y[i]);
+    if (c !== 0) return c;
+  }
+  return x.length - y.length;
 }
 
 const fieldOrders = (n: QueryShape) => (n.orderBy ?? []).filter((o) => o.field !== DOCUMENT_ID);

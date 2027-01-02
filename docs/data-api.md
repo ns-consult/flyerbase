@@ -204,10 +204,12 @@ every shard, up to the same time as `minVersion`.
 - **Order by** leaves out documents that lack the field. A string orders by its
   first 256 characters; strings alike that far, and arrays or objects over 128
   bytes, order by document path. Firestore does the same past 1500 bytes.
-  Filters always compare whole values. A field with an
-  inequality filter that is not in `orderBy` is ordered ascending after the
-  explicit orders. The document path breaks ties.
-- **Limit** defaults to 100 and is at most 1000.
+  Filters always compare whole values. Fields with an
+  inequality filter that are not in `orderBy` are ordered after the explicit
+  orders, by name and in the direction of the last one (ascending if there is
+  none), as in Firestore. The document path breaks ties.
+- **Limit** defaults to 100 and is at most 1000. The web SDK asks for page after
+  page when a query has no limit, or one above 1000.
 - **Cursors** (`startAt`, `startAfter`) are opaque tokens from `nextCursor`. Use
   one with the same `orderBy` it came from.
 

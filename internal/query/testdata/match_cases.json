@@ -69,7 +69,11 @@
     {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": [1]}], "b": ["c/y", {"n": 2}], "want": null},
     {"orderBy": [{"field": "`a b`", "direction": "desc"}], "a": ["c/x", {"a b": 1}], "b": ["c/y", {"a b": 2}], "want": 1},
     {"orderBy": [{"field": "`a`.b"}], "where": [{"field": "a.b", "op": ">", "value": 0}], "a": ["c/x", {"a": {"b": 2}}], "b": ["c/y", {"a": {"b": 1}}], "want": 1},
-    {"orderBy": [{"field": "n"}, {"field": "__name__", "direction": "desc"}], "a": ["c/a", {"n": 1}], "b": ["c/b", {"n": 1}], "want": 1}
+    {"orderBy": [{"field": "n"}, {"field": "__name__", "direction": "desc"}], "a": ["c/a", {"n": 1}], "b": ["c/b", {"n": 1}], "want": 1},
+    {"where": [{"field": "n", "op": ">", "value": 0}, {"field": "at", "op": ">", "value": 0}], "a": ["c/a", {"n": 1, "at": 2}], "b": ["c/b", {"n": 2, "at": 1}], "want": 1},
+    {"where": [{"field": "a-b", "op": ">", "value": 0}, {"field": "a.b", "op": ">", "value": 0}], "a": ["c/a", {"a-b": 1, "a": {"b": 2}}], "b": ["c/b", {"a-b": 2, "a": {"b": 1}}], "want": 1},
+    {"orderBy": [{"field": "t", "direction": "desc"}], "where": [{"field": "n", "op": ">", "value": 0}], "a": ["c/a", {"t": 1, "n": 1}], "b": ["c/b", {"t": 1, "n": 2}], "want": 1},
+    {"orderBy": [{"field": "t", "direction": "desc"}], "where": [{"field": "n", "op": ">", "value": 0}], "a": ["c/a", {"t": 1, "n": 1}], "b": ["c/b", {"t": 1, "n": 1}], "want": 1}
   ],
   "compareLong": [
     {"orderBy": [{"field": "s"}], "a": ["c/x", {"s": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaz"}], "b": ["c/y", {"s": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"}], "want": -1},
