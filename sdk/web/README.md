@@ -168,7 +168,7 @@ await db.doc("posts/p1").get({ source: "cache" }); // never touches the network
   the page. Use one IndexedDB name per signed-in user, and `clear()` it on
   sign-out.
 - Server reads, query results, listener callbacks and your own successful
-  writes fill the cache. For each document the cache keeps the state with the
+  writes, batches and transactions fill the cache. For each document the cache keeps the state with the
   highest version, so a late response never overwrites a newer one. Where an
   answer leaves open what a document holds now, the client reads it once more in
   the background: after an `update()` or a merge without `ifVersion`, unless a

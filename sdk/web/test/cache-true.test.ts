@@ -3,7 +3,7 @@
 // doesn't make the rest of a document new.
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, memoryCache, type Cache } from "../src/index.js";
+import { Flyerbase, increment, memoryCache, type Cache } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 describe("what the cache says of a document", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => {
@@ -99,5 +99,46 @@ describe("what the cache says of a document", { skip: pg ? false : "set FLYERBAS
     await new Promise((r) => setTimeout(r, 200));
     assert.deepEqual(net.reads, ["u"]);
     stop();
+  });
+
+  test("a batch and a transaction go into the cache, and what follows them offline is sent", async () => {
+    const { db, net } = client(memoryCache());
+    const doc = (id: string) => db.doc(`table/b-${id}`);
+    for (const id of ["changed", "gone", "read"]) await doc(id).set({ a: 1, n: 1 });
+    await other().doc("table/b-changed").update({ b: 2 });
+    await other().doc("table/b-read").update({ b: 2 });
+    await db.batch().update(doc("changed"), { a: 2, n: increment(4) }).delete(doc("gone")).set(doc("new"), { a: 1 }).commit();
+    await db.runTransaction(async (tx) => {
+      const s = await tx.get(doc("read"));
+      tx.update(doc("read"), { a: (s.get("a") as number) + 1 });
+    });
+    const data = async (id: string) => (await cached(db, `table/b-${id}`)).data();
+    await eventually("the other's change", async () => (await cached(db, "table/b-changed")).get("b") === 2);
+    assert.deepEqual(await data("changed"), { a: 2, b: 2, n: 5 });
+    assert.deepEqual(await data("read"), { a: 2, b: 2, n: 1 });
+    assert.deepEqual(await data("new"), { a: 1 });
+    assert.equal(await data("gone"), undefined);
+    // The transaction's own read, and the update whose base wasn't known.
+    assert.deepEqual(net.reads.sort(), ["b-changed", "b-read"]);
+    net.online = false;
+    const sent = Promise.all([doc("changed").update({ a: 3 }), doc("read").update({ a: 3 }), doc("new").update({ a: 3 })]);
+    await eventually("the writes in the cache", async () => (await data("new"))?.a === 3);
+    net.online = true;
+    await db.flushPendingWrites();
+    await sent;
+  });
+
+  test("a large batch reads again a few at a time", async () => {
+    const { db, net } = client(memoryCache());
+    const all = Array.from({ length: 30 }, (_, i) => db.doc(`table/l${i}`));
+    const first = db.batch();
+    for (const d of all) first.set(d, { a: 1 });
+    await first.commit();
+    assert.deepEqual(net.reads, []);
+    const second = db.batch();
+    for (const d of all) second.update(d, { a: 2 });
+    await second.commit();
+    assert.ok(net.reads.length <= 4, `${net.reads.length} at once`);
+    await eventually("all of them", () => net.reads.length === 30);
   });
 });
