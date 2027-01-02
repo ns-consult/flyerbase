@@ -2,7 +2,7 @@
 // and listeners follow the flags, a transaction stays on one side, and the
 // writes that have no answer yet can be listed (README.md, "Long-lived pages").
 import { FlyerbaseError, newId } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
 import { isDocRef } from "./firestore.js";
 import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
@@ -312,11 +312,20 @@ class LiveQuery implements QueryRef {
   limit(n: number): QueryRef {
     return this.with((q) => q.limit(n));
   }
-  startAfter(cursor: string): QueryRef {
+  limitToLast(n: number): QueryRef {
+    return this.with((q) => q.limitToLast(n));
+  }
+  startAfter(cursor: string | CursorDocument): QueryRef {
     return this.with((q) => q.startAfter(cursor));
   }
-  startAt(cursor: string): QueryRef {
+  startAt(cursor: string | CursorDocument): QueryRef {
     return this.with((q) => q.startAt(cursor));
+  }
+  endBefore(doc: CursorDocument): QueryRef {
+    return this.with((q) => q.endBefore(doc));
+  }
+  endAt(doc: CursorDocument): QueryRef {
+    return this.with((q) => q.endAt(doc));
   }
   async get(): Promise<QuerySnap> {
     return this.on(this.store.reads()).get();

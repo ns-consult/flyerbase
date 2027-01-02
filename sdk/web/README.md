@@ -47,6 +47,8 @@ const stop = db
 | `doc(p).get({minVersion, consistency})` | `GET /v1/documents/{p}`; `consistency: "strong"` sees every write committed before the read, and never comes from the cache (also for `query.get`, `aggregate`, `count` and `onSnapshot`); a missing document is a snapshot with `exists` false. |
 | `create`, `set`, `update`, `delete` | `POST`, `PUT`, `PATCH ?updateMask=`, `DELETE`; `{ifVersion}` sends `If-Match`. |
 | `query.get()` | `POST /v1/query`. Without a `limit` it reads every match, in pages of 1000; rules then see no `context.limit`, so one that caps the size of a list refuses it. With a `limit`, `nextCursor` and `startAfter` page through results. On a database with several shards, pass a page's `positions` to the next as `minPositions`. |
+| `startAfter(doc)`, `startAt(doc)`, `endBefore(doc)`, `endAt(doc)` | The same call, from or up to a document that you have, such as the last of a listener's `docs`. The document needs every field that the query orders by. To begin at a value, use `where` with a range. |
+| `limitToLast(n)` | The same call with the order turned round: the last `n` matches, shown in the query's order. It needs an `orderBy`. The newest messages of a chat are `orderBy("at").limitToLast(50)`, and the page before them adds `endBefore(docs[0])`. |
 | `where(or(filter(f, op, v), and(...)))` | OR and AND filters, nested; `documentId()` filters and orders by the document path (`where(documentId(), "in", ["a", "b"])`). |
 | `query.count({upTo})`, `query.aggregate({n: count(), total: sum(f), mean: average(f)})` | `POST /v1/aggregate`: computed in the database; `{data, readAt}`. |
 | `fieldPath(...segments)` | A field path for names that are not identifiers: `fieldPath("address", "zip code")` is ``address.`zip code` ``. |
@@ -193,7 +195,7 @@ the window at once. When the window is full, a document that would sort
 after its last server document is left out until the server says what comes
 before it, so the window can briefly be one short. An update to a document
 the listener has never seen can't be applied locally and waits for the
-server, as do queries with a `startAt` or `startAfter` cursor.
+server, as do queries that begin or end at a document or a `nextCursor`.
 
 ## Remote Config
 

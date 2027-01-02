@@ -1,7 +1,7 @@
 // The data surface an app's seam module codes against. @flyerbase/web's
 // Flyerbase client satisfies it as is, and firestoreAdapter provides it over
 // firebase/firestore, so call sites stay the same while a slice moves.
-import type { AggregateField, AggregateSnapshot, Data, FilterShape, SetOptions, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Data, CursorDocument, FilterShape, SetOptions, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
 
 export type { Data, SetOptions, Unsubscribe, WhereOp, WriteOptions };
 
@@ -62,8 +62,14 @@ export interface QueryRef {
   where(f: FilterShape): QueryRef;
   orderBy(field: string, direction?: "asc" | "desc"): QueryRef;
   limit(n: number): QueryRef;
-  startAfter(cursor: string): QueryRef;
-  startAt(cursor: string): QueryRef;
+  /** At most the last n matches, in the query's order. Needs an orderBy(). */
+  limitToLast(n: number): QueryRef;
+  /** cursor is a page's nextCursor, or the last document that you have. */
+  startAfter(cursor: string | CursorDocument): QueryRef;
+  startAt(cursor: string | CursorDocument): QueryRef;
+  /** Only the matches before a document, without a limit() or with limitToLast(). */
+  endBefore(doc: CursorDocument): QueryRef;
+  endAt(doc: CursorDocument): QueryRef;
   get(): Promise<QuerySnap>;
   /** Aggregations from @flyerbase/web's count(), sum() and average(), computed by the store. */
   aggregate<T extends Record<string, AggregateField>>(spec: T): Promise<{ data: AggregateSnapshot<T>["data"] }>;

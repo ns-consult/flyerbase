@@ -125,6 +125,28 @@ export function compare(
   return pathDesc(n) ? -c : c;
 }
 
+/** The orders of q turned round, for the last documents of its order. */
+export function reversed(q: QueryShape): { field: string; direction: "asc" | "desc" }[] {
+  const orders = normalize(q).orderBy ?? [];
+  if (orders.length === 0) return [{ field: DOCUMENT_ID, direction: "desc" }];
+  return orders.map((o) => ({ field: o.field, direction: o.direction === "desc" ? "asc" : "desc" }));
+}
+
+/** The Data API's cursor at a document: its path and its values of the fields that q orders by. */
+export function cursorAt(q: QueryShape, path: string, data: Data, types?: TypeMap): string {
+  const doubles: number[] = [];
+  const values = fieldOrders(normalize(q)).map((o, i) => {
+    const { ok, value } = lookup(data, o.field);
+    if (!ok) throw new Error(`${path} has no field ${o.field}, which the query orders by`);
+    if (types?.[typeKey(parseFieldPath(o.field))] === "double" && typeof value === "string") doubles.push(i);
+    return value;
+  });
+  const bytes = new TextEncoder().encode(JSON.stringify({ v: values, p: path, ...(doubles.length > 0 && { d: doubles }) }));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /**
