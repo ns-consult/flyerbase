@@ -53,7 +53,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, named, plainData, typedDocument, typedQuery, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
+import { Bytes, cursorKey, FieldValue, FlyerbaseError, GeoPoint, Timestamp, named, plainData, typedDocument, typedQuery, newId, parseFieldPath, transactionLimits, valueKey, type Identity } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
 import { above, withRef } from "./refs.js";
 import type {
@@ -402,6 +402,10 @@ class FsDoc implements DocRef {
   withConverter<U>(converter: Converter<U> | null): DocRef<U> {
     return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
   }
+  /** @internal What refEqual() and queryEqual() compare. */
+  identity(): Identity {
+    return { stores: [this.a.firestore], key: `doc ${this.path}` };
+  }
   get parent(): CollRef {
     return this.a.collection(this.ref.parent.path);
   }
@@ -464,6 +468,8 @@ type Step =
 
 const cursors = { startAt: fsStartAt, startAfter: fsStartAfter, endAt: fsEndAt, endBefore: fsEndBefore };
 
+const filterKey = (f: FilterShape): unknown => ("or" in f ? { or: f.or.map(filterKey) } : "and" in f ? { and: f.and.map(filterKey) } : [f.field, f.op, valueKey(f.value)]);
+
 class FsQueryRef implements QueryRef {
   constructor(
     readonly a: Adapter,
@@ -472,6 +478,20 @@ class FsQueryRef implements QueryRef {
     readonly steps: Step[],
     readonly group = false,
   ) {}
+  /** @internal What queryEqual() compares. Filters, orders, and the last limit and cursor count, as in the web SDK. */
+  identity(): Identity {
+    const of = <K extends Step["kind"]>(...kinds: K[]) => this.steps.filter((s): s is Extract<Step, { kind: K }> => (kinds as string[]).includes(s.kind));
+    const cursor = of("startAt", "startAfter", "endAt", "endBefore").at(-1);
+    const key = JSON.stringify([
+      this.path,
+      this.group,
+      of("where").map((s) => filterKey(s.filter)),
+      of("orderBy").map((s) => [s.field, s.direction]),
+      of("limit", "limitToLast").at(-1),
+      cursor && [cursor.kind, cursorKey(cursor.cursor)],
+    ]);
+    return { stores: [this.a.firestore], key };
+  }
   protected with(s: Step): QueryRef {
     return new FsQueryRef(this.a, this.path, [...this.steps, s], this.group);
   }

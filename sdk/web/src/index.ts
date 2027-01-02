@@ -29,7 +29,7 @@ import { plainData, plainSnapshot, typedDocument, typedQuery, type Converter, ty
 export { like, plainData, typedDocument, typedQuery, typedSnapshot, type Converter, type PartialWithFieldValue, type WithFieldValue } from "./typed.js";
 import { FieldValue, takeFieldValues, transformed, wireTransform, withResults, type Transform } from "./field-values.js";
 export { arrayRemove, arrayUnion, deleteField, increment, serverTimestamp, FieldValue, type Transform } from "./field-values.js";
-import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
+import { decodeData, encodeData, encodeFilterValue, encodeValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
 
 export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
 /** Turns data and its type map (from a document event, say) into the value classes; ref makes a reference from its path. */
@@ -1065,6 +1065,10 @@ export class DocumentReference<T = Data> {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
+  /** @internal What refEqual() and queryEqual() compare. */
+  identity(): Identity {
+    return { stores: [this.db], key: `doc ${this.path}` };
+  }
   get parent(): CollectionReference<T> {
     return new CollectionReference<T>(this.db, this.path.slice(0, this.path.lastIndexOf("/")));
   }
@@ -1236,6 +1240,11 @@ export class Query<T = Data> {
     protected readonly q: QueryJSON,
     private readonly window: Window = {},
   ) {}
+
+  /** @internal What refEqual() and queryEqual() compare. */
+  identity(): Identity {
+    return { stores: [this.db], key: canonicalJSON([this.q, this.window.last === true, this.window.cursor && [this.window.cursor.at, cursorKey(this.window.cursor.doc)]]) };
+  }
 
   private with(q: Partial<QueryJSON>, window: Window = {}): Query<T> {
     return new Query<T>(this.db, { ...this.q, ...q }, { ...this.window, ...window });
@@ -1829,6 +1838,88 @@ function canonicalJSON(v: unknown): string {
       ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : x,
   );
+}
+
+/** @internal What a reference or query is: in which stores, and what in them. */
+export interface Identity {
+  stores: readonly object[];
+  key: string;
+}
+
+/** @internal A text that is the same for the same value, whether it has our value classes or Firebase's. */
+export const valueKey = (v: unknown): string => {
+  const types: TypeMap = {};
+  return canonicalJSON([encodeValue(v, isRef, "v", types), types]);
+};
+
+/** @internal The same for the document or page that a query begins or ends at. */
+export const cursorKey = (c: string | CursorDocument): unknown => (typeof c === "string" ? c : [c.path, encoded(plainSnapshot(c).data() as Data | undefined)]);
+
+const converterOf = (o: object): unknown => (o as { converter?: unknown }).converter ?? null;
+
+function sameIdentity(a: object, b: object): boolean {
+  if (a === b) return true;
+  const x = (a as { identity?: () => Identity }).identity?.();
+  const y = (b as { identity?: () => Identity }).identity?.();
+  if (!x || !y || converterOf(a) !== converterOf(b)) return false;
+  return x.key === y.key && x.stores.length === y.stores.length && x.stores.every((s, i) => s === y.stores[i]);
+}
+
+/**
+ * Whether two references mean the same document or collection, in the same
+ * client and with the same converter. Like queryEqual() and snapshotEqual(),
+ * it also compares what @flyerbase/web-firestore hands out.
+ */
+export function refEqual(a: { readonly path: string; readonly parent: unknown }, b: { readonly path: string; readonly parent: unknown }): boolean {
+  return sameIdentity(a, b);
+}
+
+/**
+ * Whether two queries ask the same: the same collection, filters and orders in
+ * the same order, limit and cursor, in the same client and with the same converter.
+ */
+export function queryEqual(a: QueryLike, b: QueryLike): boolean {
+  return sameIdentity(a, b);
+}
+
+/** A query or collection of any store. */
+export interface QueryLike {
+  orderBy(field: string, direction?: "asc" | "desc"): unknown;
+}
+
+/** A snapshot of a document of any store. */
+export interface DocumentSnapshotLike {
+  readonly path: string;
+  readonly version: number;
+  readonly exists: boolean;
+  readonly hasPendingWrites: boolean;
+  readonly ref: { readonly path: string; readonly parent: unknown };
+  data(): unknown;
+}
+
+/** A snapshot of a query of any store. */
+export interface QuerySnapshotLike {
+  readonly docs: readonly DocumentSnapshotLike[];
+  readonly fromCache: boolean;
+}
+
+/**
+ * Whether two snapshots show the same: for documents, the same document at the
+ * same version with the same data; for queries, the same documents in the same
+ * order, and both or neither from the cache. What changed since the snapshot
+ * before isn't compared.
+ */
+export function snapshotEqual(a: DocumentSnapshotLike, b: DocumentSnapshotLike): boolean;
+export function snapshotEqual(a: QuerySnapshotLike, b: QuerySnapshotLike): boolean;
+export function snapshotEqual(a: DocumentSnapshotLike | QuerySnapshotLike, b: DocumentSnapshotLike | QuerySnapshotLike): boolean {
+  if (a === b) return true;
+  if ("docs" in a || "docs" in b) {
+    if (!("docs" in a && "docs" in b)) return false;
+    return a.fromCache === b.fromCache && a.docs.length === b.docs.length && a.docs.every((d, i) => snapshotEqual(d, b.docs[i]));
+  }
+  if (a.version !== b.version || a.exists !== b.exists || a.hasPendingWrites !== b.hasPendingWrites || !refEqual(a.ref, b.ref)) return false;
+  const data = (s: DocumentSnapshotLike) => canonicalJSON(encoded(plainSnapshot(s).data() as Data | undefined));
+  return data(a) === data(b);
 }
 
 /** data and its type map after the local write w; undefined data: the document does not exist. */

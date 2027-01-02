@@ -1,7 +1,7 @@
 // liveSeam: a seam for pages that live longer than a switch. Its references
 // and listeners follow the flags, a transaction stays on one side, and the
 // writes that have no answer yet can be listed (README.md, "Long-lived pages").
-import { FlyerbaseError, like, newId, placed, plainData, typedDocument, typedQuery } from "@flyerbase/web";
+import { FlyerbaseError, like, newId, placed, plainData, typedDocument, typedQuery, type Identity } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
 import { isDocRef } from "./firestore.js";
@@ -273,6 +273,10 @@ class LiveDoc implements DocRef {
   withConverter<U>(converter: Converter<U> | null): DocRef<U> {
     return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
   }
+  /** @internal What refEqual() and queryEqual() compare. */
+  identity(): Identity {
+    return { stores: [this.store], key: `doc ${this.path}` };
+  }
   get parent(): CollRef {
     return this.store.collection(above(this.path));
   }
@@ -310,6 +314,11 @@ class LiveQuery implements QueryRef {
     protected readonly store: LiveStore,
     private readonly on: (s: DataStore) => QueryRef,
   ) {}
+  /** @internal What queryEqual() compares: the query as one of the sides has it. */
+  identity(): Identity {
+    const q = this.on(this.store.live.opts.flyerbase) as Partial<LiveQuery>;
+    return { stores: [this.store], key: q.identity?.().key ?? `unknown ${newId()}` };
+  }
   private with(step: (q: QueryRef) => QueryRef): QueryRef {
     return new LiveQuery(this.store, (s) => step(this.on(s)));
   }

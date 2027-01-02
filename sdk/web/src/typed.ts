@@ -82,6 +82,7 @@ export function typedQuery<Q extends object>(query: Q, converter: Converter<Any>
   const doc = (d: Any) => typedSnapshot(d as object, typedDocument(d.ref as object, converter));
   const list = (s: Any) => like(s as object, { docs: s.docs.map(doc), changes: s.changes.map((c: Any) => ({ ...c, doc: doc(c.doc) })) });
   return like(query, {
+    converter,
     ...Object.fromEntries(steps.map((m) => [m, (...a: Args) => typedQuery(q[m](...a) as object, converter)])),
     withConverter: (c: Converter<Any> | null) => typedQuery(query, c),
     get: async (...a: Args) => list(await q.get(...a)),

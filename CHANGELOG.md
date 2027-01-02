@@ -163,6 +163,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Snapshots of `@flyerbase/web` and `@flyerbase/web-firestore` have `ref` and `forEach`, documents have
   `collection()`, collections have `parent`, and a listener's changes have `oldIndex` and `newIndex`,
   as Firebase's have.
+- `refEqual()`, `queryEqual()` and `snapshotEqual()` in `@flyerbase/web`, as Firebase has them, for a hook that
+  listens again only when its query is another one. They also compare what `@flyerbase/web-firestore` hands out.
 - Listeners of `@flyerbase/web` with a cache show what was seen last, and your own writes, when the page is
   opened without a network; before, they stayed silent until the server answered. A query read from the
   cache has the documents that wait to be sent, too.

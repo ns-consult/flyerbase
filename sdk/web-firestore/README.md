@@ -54,6 +54,8 @@ it over Firestore.
   `data.store("users").doc(post.author.path)`.
 - **`withConverter`** works on both sides and through the seams, also with a
   `FirestoreDataConverter`. It gets and gives the values of `@flyerbase/web`.
+- **`refEqual()`, `queryEqual()` and `snapshotEqual()`** of `@flyerbase/web` compare references,
+  queries and snapshots of both sides and of the seams. Firebase's own functions don't take them.
 - **A snapshot's `ref`** is the seam's own reference, and so is what its `parent` and
   `collection()` give: a write through it goes where the slice's writes go, also while
   its reads come from the other side.

@@ -87,6 +87,25 @@ A converter that was written for Firebase can be passed as it is, and does the s
 reads, listeners, `add`, `create` and `set`, in batches and transactions too. `update` and filters
 take the fields as they are stored, and `snap.get(field)` gives them.
 
+### The same query or another one
+
+`refEqual()`, `queryEqual()` and `snapshotEqual()` compare what two objects mean, as Firebase's
+functions of these names do. A hook can use them to keep its listener while a component
+makes the same query anew at each render:
+
+```ts
+import { queryEqual, type Query } from "@flyerbase/web";
+
+const kept = useRef<Query>(query);
+if (!queryEqual(kept.current, query)) kept.current = query;
+useEffect(() => kept.current.onSnapshot(setPosts), [kept.current]);
+```
+
+Two queries are equal when they have the same client, collection, converter, limit and cursor, and
+the same filters and orders in the same order. Two snapshots are equal when they show the same
+documents with the same data; unlike Firebase's, `snapshotEqual()` leaves out the `changes` of a
+listener's snapshot and the query that it came from.
+
 ### Counters, lists, server times and merges
 
 ```ts
