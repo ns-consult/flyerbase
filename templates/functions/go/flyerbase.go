@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,6 +46,9 @@ type Doc struct {
 	Path    string         `json:"path"`
 	Data    map[string]any `json:"data"`
 	Version int64          `json:"version"`
+	// Types names the values in Data that are not plain JSON, such as
+	// {"createdAt": "timestamp"}. Give them to Set to keep them.
+	Types map[string]string `json:"types"`
 }
 
 // Write is a write a dry run recorded instead of sending.
@@ -53,6 +57,8 @@ type Write struct {
 	Path   string `json:"path"`
 	Mask   string `json:"updateMask,omitempty"`
 	Body   any    `json:"body,omitempty"`
+	// Types names the values in Body that are not plain JSON.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // Call is a call to another service that a dry run recorded. See Outside.
@@ -233,48 +239,79 @@ func (d *Data) Get(ctx context.Context, path string) (*Doc, error) {
 	return &doc, nil
 }
 
-// Set replaces or creates the document at path.
-func (d *Data) Set(ctx context.Context, path string, fields map[string]any) error {
-	return d.write(ctx, http.MethodPut, path, "", fields)
+// Set replaces or creates the document at path. types names the values that are
+// not plain JSON, as a Doc's Types do; without it a time becomes a plain text.
+func (d *Data) Set(ctx context.Context, path string, fields map[string]any, types ...map[string]string) error {
+	return d.write(ctx, Write{Method: http.MethodPut, Path: path, Body: fields, Types: joined(types)})
 }
 
 // Update sets the given fields of the document at path and leaves the rest.
-func (d *Data) Update(ctx context.Context, path string, fields map[string]any) error {
+// types is as in Set, for the given fields only.
+func (d *Data) Update(ctx context.Context, path string, fields map[string]any, types ...map[string]string) error {
 	mask := make([]string, 0, len(fields))
 	for k := range fields {
 		mask = append(mask, k)
 	}
 	sort.Strings(mask)
-	return d.write(ctx, http.MethodPatch, path, strings.Join(mask, ","), fields)
+	return d.write(ctx, Write{Method: http.MethodPatch, Path: path, Mask: strings.Join(mask, ","), Body: fields, Types: joined(types)})
+}
+
+func joined(types []map[string]string) map[string]string {
+	all := map[string]string{}
+	for _, t := range types {
+		maps.Copy(all, t)
+	}
+	return all
 }
 
 // Delete deletes the document at path.
 func (d *Data) Delete(ctx context.Context, path string) error {
-	return d.write(ctx, http.MethodDelete, path, "", nil)
+	return d.write(ctx, Write{Method: http.MethodDelete, Path: path})
 }
 
-func (d *Data) write(ctx context.Context, method, path, mask string, body any) error {
+func (d *Data) write(ctx context.Context, w Write) error {
 	if d.dryRun {
 		d.mu.Lock()
-		d.writes = append(d.writes, Write{Method: method, Path: path, Mask: mask, Body: body})
+		d.writes = append(d.writes, w)
 		d.mu.Unlock()
 		return nil
 	}
-	found, err := d.call(ctx, method, path, mask, body, nil)
+	var found bool
+	var err error
+	if len(w.Types) == 0 {
+		found, err = d.call(ctx, w.Method, w.Path, w.Mask, w.Body, nil)
+	} else {
+		found, err = d.request(ctx, http.MethodPost, "/v1/batch", typed(w), nil)
+	}
 	if err == nil && !found {
-		return &HTTPError{http.StatusNotFound, method + " " + path}
+		return &HTTPError{http.StatusNotFound, w.Method + " " + w.Path}
 	}
 	return err
 }
 
-// call sends one request. found is false on a 404.
+// typed is w as a batch of one: only a batch takes the types of values.
+func typed(w Write) any {
+	one := map[string]any{"op": "set", "path": w.Path, "data": w.Body, "types": w.Types}
+	if w.Method == http.MethodPatch {
+		one["op"] = "update"
+		one["updateMask"] = strings.Split(w.Mask, ",")
+	}
+	return map[string]any{"writes": []any{one}}
+}
+
+// call sends one request about the document at path.
 func (d *Data) call(ctx context.Context, method, path, mask string, body, out any) (found bool, err error) {
+	path = "/v1/documents/" + path
+	if mask != "" {
+		path += "?updateMask=" + url.QueryEscape(mask)
+	}
+	return d.request(ctx, method, path, body, out)
+}
+
+// request sends one request. found is false on a 404.
+func (d *Data) request(ctx context.Context, method, path string, body, out any) (found bool, err error) {
 	if d.api == nil {
 		return false, errors.New("flyerbase: FLYERBASE_DATA_URL is not set")
-	}
-	u := d.api.BaseURL + "/v1/documents/" + path
-	if mask != "" {
-		u += "?updateMask=" + url.QueryEscape(mask)
 	}
 	var r io.Reader
 	if body != nil {
@@ -284,7 +321,7 @@ func (d *Data) call(ctx context.Context, method, path, mask string, body, out an
 		}
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, r)
+	req, err := http.NewRequestWithContext(ctx, method, d.api.BaseURL+path, r)
 	if err != nil {
 		return false, err
 	}

@@ -77,7 +77,7 @@ class FakeData(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_PATCH = do_PUT = do_DELETE = _record
+    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _record
 
     def log_message(self, *args):
         pass
@@ -147,6 +147,31 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(headers["Ce-Hops"], "2")
         self.assertEqual(headers["Authorization"], "Bearer tok")
         self.assertEqual(json.loads(body), {"title": "Jazz night", "seen": True})
+
+    def test_writes_keep_types(self):
+        at = {"at": "2026-05-01T10:00:00.000000Z"}
+        types = {"at": "timestamp"}
+
+        def copy(_event, db):
+            db.set("copies/e1", at, types)
+            db.update("copies/e2", at, types)
+
+        api = DataAPI(f"http://127.0.0.1:{self.data.server_address[1]}", lambda: "tok")
+        fn = main.serve(0, api=api, handler=copy)
+        threading.Thread(target=fn.serve_forever, daemon=True).start()
+        self.addCleanup(fn.server_close)
+        self.addCleanup(fn.shutdown)
+        self.url = f"http://127.0.0.1:{fn.server_address[1]}/"
+        _, _, body = self.post({"ce-flyerbasedryrun": "true"})
+        self.assertEqual(json.loads(body)["writes"], [
+            {"method": "PUT", "path": "copies/e1", "body": at, "types": types},
+            {"method": "PATCH", "path": "copies/e2", "updateMask": "at", "body": at, "types": types}])
+        self.post({})
+        self.assertEqual([(c[0], c[1], json.loads(c[3])) for c in FakeData.calls], [
+            ("POST", "/v1/batch", {"writes": [{"op": "set", "path": "copies/e1", "data": at, "types": types}]}),
+            ("POST", "/v1/batch", {"writes": [
+                {"op": "update", "path": "copies/e2", "data": at, "types": types, "updateMask": ["at"]}]})])
+        self.assertEqual(FakeData.calls[0][2]["Ce-Causationid"], HEADERS["ce-id"])
 
 
 if __name__ == "__main__":

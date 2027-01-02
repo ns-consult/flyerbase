@@ -119,17 +119,24 @@ class Data:
         self.calls = []
 
     def get(self, path):
-        """Reads a document; None when there is none."""
-        status, body = self._call("GET", path)
+        """Reads a document; None when there is none. Its "types", if it has
+        any, name the values in "data" that are not plain JSON, such as
+        {"createdAt": "timestamp"}. Give them to set to keep them."""
+        status, body = self._call("GET", f"/v1/documents/{path}")
         return None if status == 404 else json.loads(body)
 
-    def set(self, path, fields):
-        """Replaces or creates the document at path."""
-        self._write({"method": "PUT", "path": path, "body": fields})
+    def set(self, path, fields, types=None):
+        """Replaces or creates the document at path. types names the values
+        that are not plain JSON, as a document's "types" do; without it a time
+        becomes a plain text."""
+        w = {"method": "PUT", "path": path, "body": fields}
+        self._write({**w, "types": types} if types else w)
 
-    def update(self, path, fields):
-        """Sets the given fields of the document at path and leaves the rest."""
-        self._write({"method": "PATCH", "path": path, "updateMask": ",".join(sorted(fields)), "body": fields})
+    def update(self, path, fields, types=None):
+        """Sets the given fields of the document at path and leaves the rest.
+        types is as in set, for the given fields only."""
+        w = {"method": "PATCH", "path": path, "updateMask": ",".join(sorted(fields)), "body": fields}
+        self._write({**w, "types": types} if types else w)
 
     def delete(self, path):
         """Deletes the document at path."""
@@ -150,16 +157,23 @@ class Data:
         if self.dry_run:
             self.writes.append(w)
             return
-        status, _ = self._call(w["method"], w["path"], w.get("updateMask"), w.get("body"))
+        mask = w.get("updateMask")
+        if w.get("types"):
+            # Only a batch takes the types of values, so this goes as a batch of one.
+            one = {"op": "set", "path": w["path"], "data": w["body"], "types": w["types"]}
+            if w["method"] == "PATCH":
+                one.update(op="update", updateMask=mask.split(","))
+            status, _ = self._call("POST", "/v1/batch", {"writes": [one]})
+        else:
+            query = "?" + urllib.parse.urlencode({"updateMask": mask}) if mask else ""
+            status, _ = self._call(w["method"], f"/v1/documents/{w['path']}{query}", w.get("body"))
         if status == 404:
             raise HTTPError(404, f"{w['method']} {w['path']}: not found")
 
-    def _call(self, method, path, mask=None, body=None):
+    def _call(self, method, path, body=None):
         if self.api is None:
             raise RuntimeError("flyerbase: FLYERBASE_DATA_URL is not set")
-        url = f"{self.api.base_url}/v1/documents/{path}"
-        if mask:
-            url += "?" + urllib.parse.urlencode({"updateMask": mask})
+        url = self.api.base_url + path
         headers = {} if method == "GET" else dict(self.cause)
         headers["Authorization"] = f"Bearer {self.api.token()}"
         if body is not None:
