@@ -663,23 +663,35 @@ export class Flyerbase {
   write(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
     // Latency compensation: listeners see the write now, and keep seeing it
     // until their server state catches up with the version it produced.
-    const local: LocalWrite = { w: { ...w, data: w.data && structuredClone(w.data) } };
-    this.locals.push(local);
-    this.notify(w.path);
+    const [local] = this.show([w]);
     const p = this.sendWrite(w, () => (local.cached = true));
     p.then(
-      (r) => {
-        local.version = r.version;
-        local.w = answered(local.w, r);
-        this.prune();
-        this.notify(w.path);
-      },
-      () => {
-        this.locals = this.locals.filter((l) => l !== local);
-        this.notify(w.path);
-      },
+      (r) => this.shown([local], [r]),
+      () => this.shown([local]),
     );
     return p;
+  }
+
+  /** @internal Lets listeners show writes before the server has them, all in one call. */
+  show(writes: readonly PendingWrite[]): LocalWrite[] {
+    const locals = writes.map((w): LocalWrite => ({ w: { ...w, data: w.data && structuredClone(w.data) } }));
+    this.locals.push(...locals);
+    this.notify(locals);
+    return locals;
+  }
+
+  /** @internal What became of those writes: the server's answers, or none if it refused them. */
+  shown(locals: readonly LocalWrite[], results?: readonly WriteResult[]): void {
+    if (results) {
+      for (const [i, l] of locals.entries()) {
+        l.version = results[i].version;
+        l.w = answered(l.w, results[i]);
+      }
+      this.prune();
+    } else {
+      this.locals = this.locals.filter((l) => !locals.includes(l));
+    }
+    this.notify(locals);
   }
 
   /**
@@ -759,8 +771,8 @@ export class Flyerbase {
     this.prune();
   }
 
-  private notify(path: string) {
-    for (const w of this.watchers) w.local(path);
+  private notify(locals: readonly LocalWrite[]) {
+    for (const w of this.watchers) if (locals.some((l) => w.shows(l.w.path))) w.local();
   }
 
   /** Drops confirmed writes every listener on their document has caught up with. */
@@ -1211,7 +1223,8 @@ export class DocumentReference<T = Data> {
       next(snap as DocumentSnapshot<T>);
     };
     const unwatch = this.db.watch({
-      local: (path) => ready && path === this.path && emit(),
+      shows: (path) => path === this.path,
+      local: () => ready && emit(),
       serverVersion: (path) => (path === this.path && ready ? current.version : undefined),
       holds: (path) => path === this.path,
     });
@@ -1562,7 +1575,8 @@ export class Query<T = Data> {
     };
 
     const unwatch = this.db.watch({
-      local: (path) => ready && scoped(path) && emit(),
+      shows: scoped,
+      local: () => ready && emit(),
       serverVersion: (path) => (ready && scoped(path) ? readAt : undefined),
       holds: (path) => docs.some((d) => d.path === path),
     });
@@ -1749,19 +1763,33 @@ export class WriteBatch {
     this.writes.push({ op: "delete", path: ref.path, ifVersion: opts.ifVersion });
     return this;
   }
+  /** Sends the writes. Listeners show them at once, and take them back if the batch is refused. */
   commit(): Promise<CommitResult> {
-    return this.send("/v1/batch", {});
+    return this.send("/v1/batch", {}, this.db.show(this.writes));
   }
   /** seen has the versions that the documents are known to have had before. */
-  protected async send(to: string, body: object, seen?: ReadonlyMap<string, number>): Promise<CommitResult> {
+  protected async send(to: string, body: object, locals: readonly LocalWrite[], seen?: ReadonlyMap<string, number>): Promise<CommitResult> {
     const writes = this.writes.slice();
-    const res = await this.db.request<CommitResult>("POST", to, { ...body, writes: writes.map(wireWrite) });
+    let res: CommitResult;
+    try {
+      res = await this.db.request<CommitResult>("POST", to, { ...body, writes: writes.map(wireWrite) });
+    } catch (e) {
+      this.db.shown(locals);
+      throw e;
+    }
+    this.db.shown(locals, res.writes);
     if (this.db.cache) {
       // All at once, but one after the other for the same document.
       const done = new Map<string, Promise<void>>();
       for (const [i, w] of writes.entries()) {
         const before = done.get(w.path) ?? Promise.resolve();
-        done.set(w.path, before.then(() => this.db.confirmed(w, res.writes[i], w.ifVersion ?? seen?.get(w.path))));
+        done.set(
+          w.path,
+          before.then(async () => {
+            await this.db.confirmed(w, res.writes[i], w.ifVersion ?? seen?.get(w.path));
+            if (locals[i]) locals[i].cached = true;
+          }),
+        );
       }
       await Promise.all(done.values());
     }
@@ -1837,14 +1865,16 @@ export class Transaction extends WriteBatch {
   override commit(): Promise<CommitResult> {
     if (this.writes.length === 0) return Promise.resolve({ transactionId: "", writes: [] });
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
-    return this.send("/v1/transactions/commit", { reads }, this.reads);
+    return this.send("/v1/transactions/commit", { reads }, [], this.reads);
   }
 }
 
 /** A listener, as latency compensation sees it. */
 interface Watcher {
-  /** A local write to path started, was confirmed or failed. */
-  local(path: string): void;
+  /** Whether a write to path can change what it shows. */
+  shows(path: string): boolean;
+  /** Such a write, or several at once, started, were confirmed or failed. */
+  local(): void;
   /** The server version the listener has for path; undefined if it has none. */
   serverVersion(path: string): number | undefined;
   /** Whether what others write to path comes to it. */
