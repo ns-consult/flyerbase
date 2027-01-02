@@ -58,7 +58,11 @@ func (q Query) Search(ctx context.Context, text string, opts ...SearchOption) (*
 	}
 	out := &SearchResult{Model: res.Model, Hits: make([]Hit, len(res.Documents))}
 	for i, d := range res.Documents {
-		out.Hits[i] = Hit{Snapshot: d.snapshot(true), Distance: d.Distance}
+		s, err := q.c.snapshot(d.wireDoc, true)
+		if err != nil {
+			return nil, err
+		}
+		out.Hits[i] = Hit{Snapshot: s, Distance: d.Distance}
 	}
 	return out, nil
 }
