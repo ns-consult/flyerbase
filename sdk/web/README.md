@@ -86,6 +86,8 @@ value in any map of a `create`, `set` or `update`, in batches and transactions t
 take effect on the document as it is at the commit, so clients that count at once all
 count. `deleteField()` removes a field in an update or a merge. `set` with `merge` writes
 only the fields that the data has, in its maps too, and creates the document if it isn't there.
+With `mergeFields: ["title", "address.city"]` it writes only those fields of the data, each
+whole; for a counter or a list among them use `update` or `merge`.
 They aren't allowed in a list or a filter.
 
 This client's listeners show such a write at once. A server time is the device's until

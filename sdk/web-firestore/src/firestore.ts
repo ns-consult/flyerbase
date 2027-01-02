@@ -53,7 +53,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
+import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, named, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
 import { above } from "./refs.js";
 import type {
@@ -291,9 +291,18 @@ class QSnap implements QuerySnap {
 }
 
 /** The data of a merge for Firestore: an undefined value removes the field, in maps too. */
-function mergeFields(data: DocumentData): DocumentData {
+function removals(data: DocumentData): DocumentData {
   const plain = (v: unknown): v is DocumentData => v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
-  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : plain(v) ? mergeFields(v) : v]));
+  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : plain(v) ? removals(v) : v]));
+}
+
+type Merging = { merge: true } | { mergeFields: FsFieldPath[] };
+
+/** How Firestore's set() merges, if it does. */
+function merging(data: Data, opts: SetOptions): Merging | undefined {
+  // The same names are refused as on the other side.
+  if (opts.mergeFields) return named(data, opts.mergeFields) && { mergeFields: opts.mergeFields.map((f) => new FsFieldPath(...parseFieldPath(f))) };
+  return opts.merge ? { merge: true } : undefined;
 }
 
 /**
@@ -410,7 +419,8 @@ class FsDoc implements DocRef {
     if (opts.ifVersion === 0) return this.create(data);
     if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
     return wrap(async () => {
-      if (opts.merge) await setDoc(this.ref, mergeFields(this.a.to(this.path, data)), { merge: true });
+      const how = merging(data, opts);
+      if (how) await setDoc(this.ref, removals(this.a.to(this.path, data)), how);
       else await setDoc(this.ref, this.a.to(this.path, data));
       return { path: this.path, version: 1 };
     });
@@ -631,7 +641,7 @@ class FsColl extends FsQueryRef implements CollRef {
 }
 
 type Op =
-  | { kind: "create" | "set" | "merge"; ref: FsDocRef; data: Data }
+  | { kind: "create" | "set"; ref: FsDocRef; data: Data; how?: Merging }
   | { kind: "update"; ref: FsDocRef; data: Data }
   | { kind: "delete"; ref: FsDocRef };
 
@@ -652,7 +662,7 @@ class FsBatch implements Batch {
   }
   set(ref: DocRef, data: Data, opts: SetOptions = {}): this {
     checkVersion("set", opts);
-    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : opts.merge ? "merge" : "set", ref: refOf(this.a, ref), data });
+    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : "set", ref: refOf(this.a, ref), data, how: merging(data, opts) });
     return this;
   }
   update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
@@ -692,7 +702,7 @@ class FsBatch implements Batch {
 
 interface Writer {
   set(ref: FsDocRef, data: DocumentData): unknown;
-  set(ref: FsDocRef, data: DocumentData, opts: { merge: true }): unknown;
+  set(ref: FsDocRef, data: DocumentData, opts: Merging): unknown;
   update(ref: FsDocRef, data: DocumentData): unknown;
   update(ref: FsDocRef, field: FsFieldPath, value: unknown, ...more: unknown[]): unknown;
   delete(ref: FsDocRef): unknown;
@@ -705,7 +715,7 @@ function apply(a: Adapter, w: Writer, o: Op): void {
     if (field instanceof FsFieldPath) w.update(o.ref, field, rest[0], ...rest.slice(1));
     else w.update(o.ref, field);
   }
-  else if (o.kind === "merge") w.set(o.ref, mergeFields(a.to(o.ref.path, o.data)), { merge: true });
+  else if (o.kind === "set" && o.how) w.set(o.ref, removals(a.to(o.ref.path, o.data)), o.how);
   else w.set(o.ref, a.to(o.ref.path, o.data));
 }
 
@@ -740,7 +750,7 @@ class FsTxn implements Tx {
     checkVersion("set", opts);
     const r = refOf(this.a, ref);
     if (opts.ifVersion === 0) this.mustNotExist(r);
-    apply(this.a, this.t, { kind: opts.merge ? "merge" : "set", ref: r, data });
+    apply(this.a, this.t, { kind: "set", ref: r, data, how: merging(data, opts) });
     this.written.push({ path: r.path, deleted: false });
     return this;
   }
