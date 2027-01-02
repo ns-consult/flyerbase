@@ -119,6 +119,20 @@ describe("value types against the emulator", { skip: pg ? false : "set FLYERBASE
     const after = (await ref.get({ minVersion: u.version })).data()!;
     assert.equal(((after.body as { edited: Timestamp }).edited).toMillis(), 5);
     assert.ok(after.at instanceof Timestamp);
+    // So does an update of fields inside the map, alone, in a batch and in a transaction.
+    const inMap = async (version: number, want: unknown) => assert.deepEqual((await ref.get({ minVersion: version })).data()!.body, want);
+    const five = Timestamp.fromMillis(5);
+    let v = (await ref.update({ "body.n": 1, "body.`b.c`": "x" })).version;
+    await inMap(v, { edited: five, n: 1, "b.c": "x" });
+    v = (await ref.update({ "body.seen": [five], "body.n": undefined })).version;
+    await inMap(v, { edited: five, "b.c": "x", seen: [five] });
+    v = (await db.batch().update(ref, { "body.n": 2 }).commit()).writes[0].version;
+    await inMap(v, { edited: five, "b.c": "x", seen: [five], n: 2 });
+    await db.runTransaction(async (tx) => {
+      const n = (await tx.get(ref)).get("body.n") as number;
+      tx.update(ref, { "body.n": n + 1, "body.seen": undefined });
+    });
+    assert.deepEqual((await ref.get({ consistency: "strong" })).data()!.body, { edited: five, "b.c": "x", n: 3 });
     // A plain value replaces a typed one.
     const u2 = await ref.update({ body: "plain" });
     const again = await ref.get({ minVersion: u2.version });

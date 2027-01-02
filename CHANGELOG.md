@@ -246,6 +246,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - A Firestore commit of more than 64 KiB failed with `UNKNOWN` if the gateway first tried a
   replica that had just died. It says `UNAVAILABLE` now, and Firebase's server SDKs send
   the commit again by themselves.
+- An update of one field inside a map, such as `update({"address.city": "Oslo"})` of the web and
+  Go SDKs, a function or an agent's `data_update`, removed the field instead of changing it. It
+  changes it now, with the clients you have: only the Data API needs the new version. Fields
+  lost that way can be read from the document's history.
 - Any other large request that met a dead replica got a `507`, which also means that the storage
   is full. It gets a `503` now that says it can be sent again.
 - The reverse bridge of a Firebase migration, when it keeps transactions whole, never wrote a document back

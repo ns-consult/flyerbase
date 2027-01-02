@@ -91,7 +91,7 @@ for (const [name, make] of caches) {
       const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache: make() });
       const ref = db.doc("posts/p1");
       await ref.create({ title: "Hello", tags: { a: 1 } });
-      await ref.update({ "tags.b": 2 });
+      await ref.update({ "tags.b": 2, "tags.`c.d`": 3 });
       await db.doc("posts/p2").set({ title: "Two" });
       const online = await db.collection("posts").get();
       assert.equal(online.fromCache, false);
@@ -101,7 +101,7 @@ for (const [name, make] of caches) {
       srv.state.online = false;
       const snap = await ref.get();
       assert.equal(snap.fromCache, true);
-      assert.deepEqual(snap.data(), { title: "Hello", tags: { a: 1, b: 2 } });
+      assert.deepEqual(snap.data(), { title: "Hello", tags: { a: 1, b: 2, "c.d": 3 } });
       assert.equal(snap.version, 2);
       const gone = await db.doc("posts/p2").get();
       assert.equal(gone.fromCache, true);
