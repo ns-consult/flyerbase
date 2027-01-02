@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -128,6 +129,16 @@ func TestDocuments(t *testing.T) {
 	}
 	if snap, _ := ref.Get(ctx, flyerbase.MinVersion(u.Version)); snap.Data["title"] != "new" {
 		t.Fatalf("after update %+v", snap)
+	}
+	// A dotted path changes one field of a map and keeps the rest.
+	if _, err = ref.Update(ctx, flyerbase.Data{"body": flyerbase.Data{"a": "x", "b": "y"}}); err != nil {
+		t.Fatal(err)
+	}
+	if u, err = ref.Update(ctx, flyerbase.Data{"body.a": "z"}); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := ref.Get(ctx, flyerbase.MinVersion(u.Version)); !reflect.DeepEqual(snap.Data["body"], map[string]any{"a": "z", "b": "y"}) {
+		t.Fatalf("after an update inside a map %+v", snap.Data)
 	}
 	s, err := ref.Set(ctx, post("alice"), flyerbase.IfVersion(u.Version))
 	if err != nil || s.Version <= u.Version {
