@@ -61,6 +61,12 @@ it over Firestore.
   `version` is 1 when the document exists and 0 when not. `ifVersion: 0`
   (must not exist) works; other `ifVersion` values throw. Use
   `runTransaction`, which is Firestore's own and checks its reads at commit.
+- **Queries without a limit** have every match on both sides, listeners too. The
+  gateway refuses a listener with more matches than it keeps for one (10,000 unless
+  `realtime.maxDocuments` says otherwise).
+- **A field with several kinds of value.** Flyerbase sorts times, bytes and references
+  among texts, and a range on a time also finds texts that compare the same way. Firestore
+  keeps each kind apart. A field that always holds the same kind sorts the same.
 - **Cursors.** `nextCursor` is the last document's path, set when a page is
   full; pass it to `startAfter`.
 - **Batches with a create** commit as a transaction that checks first, since

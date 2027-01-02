@@ -287,7 +287,7 @@ func (q Query) maxLimit() int {
 	return MaxLimit
 }
 
-// Normalize validates q and fills in defaults: the limit, and an ascending
+// Normalize validates q and fills in defaults: the limit, and an
 // order for every field with an inequality filter that is not already
 // ordered, as Firestore does. It returns a copy.
 func (q Query) Normalize() (_ Query, err error) {
@@ -380,12 +380,17 @@ func (q Query) Normalize() (_ Query, err error) {
 			return q, fmt.Errorf("%w: at most one array-contains or array-contains-any filter in each disjunction", ErrInvalid)
 		}
 	}
-	// Inequality fields are ordered after the explicit orders, as in
-	// Firestore. The document path always breaks ties, so an inequality on
-	// it needs no order of its own.
+	// Inequality fields are ordered after the explicit orders, by name and
+	// in the last one's direction, as in Firestore. The document path always
+	// breaks ties, so an inequality on it needs no order of its own.
+	direction := "asc"
+	if len(q.OrderBy) > 0 {
+		direction = q.OrderBy[len(q.OrderBy)-1].Direction
+	}
+	slices.SortFunc(n.inequalities, compareFields)
 	for _, f := range n.inequalities {
 		if !ordered[f] {
-			q.OrderBy = append(q.OrderBy, Order{Field: f, Direction: "asc"})
+			q.OrderBy = append(q.OrderBy, Order{Field: f, Direction: direction})
 			ordered[f] = true
 		}
 	}
@@ -397,6 +402,13 @@ func (q Query) Normalize() (_ Query, err error) {
 		}
 	}
 	return q, nil
+}
+
+// compareFields compares two canonical field paths by their names, segment by segment.
+func compareFields(a, b string) int {
+	x, _ := FieldPath(a)
+	y, _ := FieldPath(b)
+	return slices.Compare(x, y)
 }
 
 // errAllByName is Firestore's rule too: it has no index of a field over all
