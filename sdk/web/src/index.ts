@@ -733,6 +733,14 @@ export class Flyerbase {
     };
   }
 
+  /** @internal Reads a document for the cache, in the background: what the cache has may be out of date. */
+  reread(path: string, minVersion: number): void {
+    if (!this.cache) return;
+    void this.doc(path)
+      .get({ source: "server", minVersion })
+      .catch(() => undefined);
+  }
+
   /** @internal Called by a listener when its server state moved. */
   serverMoved(): void {
     this.prune();
@@ -780,8 +788,13 @@ export class Flyerbase {
 
   private async writeNow(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<WriteResult> {
     const r = await this.send(w);
+    const base = await this.cached((c) => c.getDoc(w.path));
     await this.applyToCache(answered(w, r), r.version);
     inCache();
+    // The cache has the rest of the document as it was seen last. Others may have
+    // written since, so read theirs too, unless a listener brings it.
+    const partial = w.op === "update" || w.op === "merge";
+    if (partial && base && w.ifVersion !== base.version && ![...this.watchers].some((l) => l.holds(w.path))) this.reread(w.path, r.version);
     return r;
   }
 
@@ -1181,6 +1194,7 @@ export class DocumentReference<T = Data> {
     const unwatch = this.db.watch({
       local: (path) => ready && path === this.path && emit(),
       serverVersion: (path) => (path === this.path && ready ? current.version : undefined),
+      holds: (path) => path === this.path,
     });
     const stop = listen(this.db, `doc=${encodeURIComponent(this.path)}${startsStrong(opts)}`, {
       snapshot: (docs, readAt) => {
@@ -1531,6 +1545,7 @@ export class Query<T = Data> {
     const unwatch = this.db.watch({
       local: (path) => ready && scoped(path) && emit(),
       serverVersion: (path) => (ready && scoped(path) ? readAt : undefined),
+      holds: (path) => docs.some((d) => d.path === path),
     });
     const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}${q.limit === undefined || q.limit > MAX_PAGE ? "&documents=all" : ""}${startsStrong(opts)}`, {
       snapshot: (d, at) => {
@@ -1552,6 +1567,7 @@ export class Query<T = Data> {
         // Apply the event's changes together: take every changed document
         // out, then insert the others at their new positions in order.
         const changed = new Set(pending.map((p) => p.change.doc.path));
+        const before = new Map(docs.map((d) => [d.path, d]));
         docs = docs.filter((d) => !changed.has(d.path));
         for (const p of pending.filter((p) => p.change.type !== "removed").sort((a, b) => a.newIndex - b.newIndex)) {
           docs.splice(p.newIndex, 0, p.change.doc);
@@ -1560,9 +1576,16 @@ export class Query<T = Data> {
         pending = [];
         const window = docs.slice();
         void this.db.cached(async (c) => {
-          await c.putDocs(changes.map((ch) => toCached(ch.doc)));
+          await c.putDocs(changes.filter((ch) => ch.type !== "removed").map((ch) => toCached(ch.doc)));
           await c.putQuery(JSON.stringify(q), { paths: window.map((x) => x.path), readAt: at });
         });
+        // A document that left the list may be deleted, or only not match any more: the cache
+        // needs to know which. One that others pushed out of a full window is as it was.
+        for (const { type, doc } of changes) {
+          const was = before.get(doc.path);
+          const pushedOut = was && window.length === q.limit && changes.some((ch) => ch.type !== "removed" && compare(q, ch.doc.path, ch.doc.raw()!, was.path, was.raw()!, ch.doc.types, was.types) === -1);
+          if (type === "removed" && !pushedOut) this.db.reread(doc.path, doc.version);
+        }
         readAt = at;
         this.db.serverMoved();
         emit();
@@ -1790,6 +1813,8 @@ interface Watcher {
   local(path: string): void;
   /** The server version the listener has for path; undefined if it has none. */
   serverVersion(path: string): number | undefined;
+  /** Whether what others write to path comes to it. */
+  holds(path: string): boolean;
 }
 
 /** Sorts docs as q does; undefined if only the server knows how. */

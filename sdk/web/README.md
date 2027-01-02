@@ -169,7 +169,11 @@ await db.doc("posts/p1").get({ source: "cache" }); // never touches the network
   sign-out.
 - Server reads, query results, listener callbacks and your own successful
   writes fill the cache. For each document the cache keeps the state with the
-  highest version, so a late response never overwrites a newer one.
+  highest version, so a late response never overwrites a newer one. Where an
+  answer leaves open what a document holds now, the client reads it once more in
+  the background: after an `update()` or a merge without `ifVersion`, unless a
+  listener has the document, and when a document leaves a listener's list and
+  wasn't pushed out of a full one.
 - `source`: `default` falls back to the cache only when the server can't be
   reached (`fetch` throws); an answer from the server, such as a 403, is never
   replaced by cached data. `server` never falls back; `cache` never asks.
