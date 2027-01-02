@@ -5,11 +5,11 @@ images:
   digests:
     # Runs the functions of apps (ADR-0025). Empty: no app can have any.
     flyerbase-app-functions: "sha256:db064e89088d28b9283eb3b986f1112c83488b207d8ed9e8901dce51285ee7c0"
-    flyerbase-auth: "sha256:f39fc147d3686c18eb837105fd5dfa4f199092e228b7a940deec56ea55a01f8d"
-    flyerbase-data: "sha256:5462fcfa454d4f31b5cb22a75085fe2549681e4305561edb0faf13579b3439ae"
+    flyerbase-auth: "sha256:2c3b112258443634c133f2994cc1f3825c303326323320e297e29b666dc6bae9"
+    flyerbase-data: "sha256:2afc806bdaa0fa02b81deaf52c7855cdf873178b284227fdfdf04d3086e30fa6"
     flyerbase-hosting: "sha256:795ed3a89a0a76d9b485f7cb97c01b7ad2067f06d3c2bb0e36a1027ec4abd452"
     flyerbase-rules: "sha256:7ef9fa0fa642328c96c4016645c4bfc9ca6cb5a18385ac18c304a89fefeec6b6"
-    flyerbase-storage: "sha256:9ac82884572c0b4f41acd5e4791987221485817d37a3802f00e43560c6dfa149"
+    flyerbase-storage: "sha256:d0fca021d44947a22898a59176b3900954f82e86a52e57aa117d2f047374d625"
 nats:
   url: nats://nats.nats-apps.svc:4222
 auth:
