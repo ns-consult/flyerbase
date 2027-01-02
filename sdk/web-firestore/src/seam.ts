@@ -1,6 +1,6 @@
 // seam: the one place an app decides, per slice, whether reads and writes
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
-import { newId, plainData, typedDocument, typedQuery } from "@flyerbase/web";
+import { newId, plainData, typedDocument, typedQuery, type Identity } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
 import { above, withRef, withRefs } from "./refs.js";
 import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
@@ -99,6 +99,10 @@ class SplitDoc implements DocRef {
   withConverter<U>(converter: Converter<U> | null): DocRef<U> {
     return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
   }
+  /** @internal What refEqual() and queryEqual() compare. */
+  identity(): Identity {
+    return { stores: [this.s.r, this.s.w], key: `doc ${this.path}` };
+  }
   get parent(): CollRef {
     return this.s.collection(above(this.path));
   }
@@ -130,6 +134,10 @@ class SplitQuery implements QueryRef {
     protected readonly s: Split,
     readonly q: QueryRef,
   ) {}
+  /** @internal What queryEqual() compares. */
+  identity(): Identity {
+    return { stores: [this.s.r, this.s.w], key: (this.q as Partial<SplitQuery>).identity?.().key ?? `unknown ${newId()}` };
+  }
   withConverter<U>(converter: Converter<U>): QueryRef<U>;
   withConverter(converter: null): QueryRef;
   withConverter<U>(converter: Converter<U> | null): QueryRef<U> {
