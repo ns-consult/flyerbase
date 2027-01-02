@@ -46,6 +46,37 @@ up to twice within 90 seconds if the connection breaks or the server returns
 matches `ErrUnknownOutcome`. `Snapshot.DataTo(&v)` decodes the
 fields into a struct.
 
+### Times, bytes, places and references
+
+JSON has no such values, so a document names them beside its fields
+([value types](data-api.md#batches-and-transactions)). The SDK does that for you, in both directions:
+
+| Value in Go | Type in the document |
+|---|---|
+| `time.Time` | `timestamp`, in UTC and to the microsecond |
+| `[]byte` | `bytes` |
+| `GeoPoint{Latitude, Longitude}` | `geopoint` |
+| `DocumentRef`, from `db.Doc(path)` | `reference` |
+| `float64` that is NaN or infinite | `double` |
+
+They may stand in maps and lists, in filters and in `ArrayUnion`. What you read
+comes back as these types, so a document that is read, changed and written
+whole stays what it was, also for the web SDK and Firebase's:
+
+```go
+s, err := db.Doc("posts/p1").Get(ctx)
+if err != nil {
+    return err
+}
+created, _ := s.Data["createdAt"].(time.Time)
+s.Data["dueAt"] = created.Add(24 * time.Hour)
+_, err = db.Doc("posts/p1").Set(ctx, s.Data, flyerbase.IfVersion(s.Version))
+```
+
+With `DataTo`, a time goes into a `time.Time` field, bytes into a `[]byte` and a
+reference into a `string`, its path. The fields of a struct inside `Data` are
+sent as plain JSON, so a time in one is stored as a text.
+
 ## Queries
 
 ```go

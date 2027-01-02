@@ -195,10 +195,15 @@ type wireDoc struct {
 	Path    string `json:"path"`
 	Data    Data   `json:"data"`
 	Version int64  `json:"version"`
+	// Types names the values that are not plain JSON, by their paths.
+	Types map[string]string `json:"types"`
 }
 
-func (w wireDoc) snapshot(exists bool) *Snapshot {
-	return &Snapshot{Path: w.Path, Data: w.Data, Version: w.Version, Exists: exists}
+func (c *Client) snapshot(w wireDoc, exists bool) (*Snapshot, error) {
+	if err := c.decodeData(w.Data, w.Types); err != nil {
+		return nil, err
+	}
+	return &Snapshot{Path: w.Path, Data: w.Data, Version: w.Version, Exists: exists}, nil
 }
 
 // stream reads one SSE connection. It calls emit with "snapshot" for a new
@@ -280,7 +285,11 @@ func (c *Client) stream(ctx context.Context, u string, lastID *string, emit func
 			pending = nil
 			v := &View{ReadAt: position(id)}
 			for _, d := range s.Documents {
-				v.Docs = append(v.Docs, d.snapshot(true))
+				s, err := c.snapshot(d, true)
+				if err != nil {
+					return err
+				}
+				v.Docs = append(v.Docs, s)
 			}
 			if !emit("snapshot", v) {
 				return ctx.Err()
@@ -300,7 +309,10 @@ func (c *Client) stream(ctx context.Context, u string, lastID *string, emit func
 			if ch.NewIndex != nil {
 				ni = *ch.NewIndex
 			}
-			doc := ch.snapshot(ch.Type != Removed)
+			doc, err := c.snapshot(ch.wireDoc, ch.Type != Removed)
+			if err != nil {
+				return err
+			}
 			if ch.Type == Removed {
 				doc.Data = nil
 			}

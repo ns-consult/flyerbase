@@ -21,7 +21,9 @@ import (
 	"strings"
 )
 
-// Data is a document's fields.
+// Data is a document's fields. Beside what JSON has, a value may be a time.Time, a
+// []byte, a GeoPoint or a DocumentRef: documents keep these types, and they come
+// back as such.
 type Data = map[string]any
 
 // TokenSource returns the bearer token for the next request; an empty
@@ -199,7 +201,8 @@ type Snapshot struct {
 
 // DataTo decodes the document's fields into v, through JSON.
 func (s *Snapshot) DataTo(v any) error {
-	b, err := json.Marshal(s.Data)
+	data, _ := encodeData(s.Data, false)
+	b, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
@@ -242,16 +245,15 @@ func (d DocumentRef) Get(ctx context.Context, opts ...ReadOption) (*Snapshot, er
 	if len(q) > 0 {
 		p += "?" + q.Encode()
 	}
-	var s Snapshot
-	err := d.c.do(ctx, http.MethodGet, p, nil, nil, &s)
+	var w wireDoc
+	err := d.c.do(ctx, http.MethodGet, p, nil, nil, &w)
 	if errors.Is(err, ErrNotFound) {
 		return &Snapshot{Path: d.Path}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	s.Exists = true
-	return &s, nil
+	return d.c.snapshot(w, true)
 }
 
 // WriteOption changes a write.
@@ -273,31 +275,53 @@ func header(opts []WriteOption) http.Header {
 
 // Create creates the document; it fails with ErrConflict if it exists.
 func (d DocumentRef) Create(ctx context.Context, data Data, opts ...WriteOption) (*WriteResult, error) {
-	var r WriteResult
-	if err := d.c.doWrite(ctx, http.MethodPost, d.url(), data, header(opts), &r); err != nil {
-		return nil, err
-	}
-	return &r, nil
+	return d.write(ctx, http.MethodPost, "create", data, nil, opts)
 }
 
 // Set writes the whole document, creating it if needed.
 func (d DocumentRef) Set(ctx context.Context, data Data, opts ...WriteOption) (*WriteResult, error) {
-	var r WriteResult
-	if err := d.c.doWrite(ctx, http.MethodPut, d.url(), data, header(opts), &r); err != nil {
+	return d.write(ctx, http.MethodPut, "set", data, nil, opts)
+}
+
+// write sends one write. Only a batch takes the types of values, so a write that
+// has some goes as a batch of one.
+func (d DocumentRef) write(ctx context.Context, method, op string, data Data, mask []string, opts []WriteOption) (*WriteResult, error) {
+	h := header(opts)
+	data, types := encodeData(data, mask != nil)
+	if types == nil {
+		p := d.url()
+		if mask != nil {
+			p += "?updateMask=" + url.QueryEscape(strings.Join(mask, ","))
+		}
+		var r WriteResult
+		if err := d.c.doWrite(ctx, method, p, data, h, &r); err != nil {
+			return nil, err
+		}
+		return &r, nil
+	}
+	w := write{Op: op, Path: d.Path, Data: data, Types: types, UpdateMask: mask}
+	if at, err := strconv.Unquote(h.Get("If-Match")); err == nil {
+		v, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		w.IfVersion = &v
+		h.Del("If-Match")
+	}
+	var r CommitResult
+	if err := d.c.doWrite(ctx, http.MethodPost, "/v1/batch", map[string]any{"writes": []write{w}}, h, &r); err != nil {
 		return nil, err
 	}
-	return &r, nil
+	if len(r.Writes) != 1 {
+		return nil, fmt.Errorf("flyerbase: the answer to one write has %d results", len(r.Writes))
+	}
+	return r.Writes[0], nil
 }
 
 // Update changes the given fields (dotted paths allowed); the document
 // must exist.
 func (d DocumentRef) Update(ctx context.Context, fields Data, opts ...WriteOption) (*WriteResult, error) {
-	var r WriteResult
-	p := d.url() + "?updateMask=" + url.QueryEscape(strings.Join(maskOf(fields), ","))
-	if err := d.c.doWrite(ctx, http.MethodPatch, p, fields, header(opts), &r); err != nil {
-		return nil, err
-	}
-	return &r, nil
+	return d.write(ctx, http.MethodPatch, "update", fields, maskOf(fields), opts)
 }
 
 // Delete deletes the document.

@@ -160,6 +160,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
   and `set` with `merge`, and `@flyerbase/web-firestore` takes them on both sides
   ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))
+- The Go SDK reads and writes times, bytes, places and references as such, also in filters. A server that
+  read a document and wrote it back turned them into plain texts for every other SDK. In `Snapshot.Data` a
+  time is a `time.Time` now ([their types in Go](docs/sdk-go.md#times-bytes-places-and-references))
 - An app that switches between Firestore and Flyerbase with `@flyerbase/web-firestore` gets times,
   places, bytes and references in the same form from both, as `@flyerbase/web`'s classes, and may
   write Firebase's to either. The Firestore side gave plain texts before; pass `fromFirestore` to keep them

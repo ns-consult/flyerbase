@@ -2,6 +2,7 @@ package flyerbase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
 	"net/http"
@@ -23,6 +24,18 @@ type Filter struct {
 // not-in, array-contains and array-contains-any; the field __name__
 // filters on the document id.
 func Where(field, op string, value any) Filter { return Filter{Field: field, Op: op, Value: value} }
+
+// MarshalJSON writes the filter as the Data API takes it: a time in its value, for
+// one, as documents hold it.
+func (f Filter) MarshalJSON() ([]byte, error) {
+	type plain Filter
+	w := struct {
+		plain
+		Types map[string]string `json:"types,omitempty"`
+	}{plain: plain(f)}
+	w.Value, w.Types = encodeValue(f.Value, typeDouble)
+	return json.Marshal(w)
+}
 
 // Or matches when any of the filters matches.
 func Or(f ...Filter) Filter { return Filter{Or: f} }
@@ -135,14 +148,24 @@ type Page struct {
 
 // Get runs the query and returns one page.
 func (q Query) Get(ctx context.Context) (*Page, error) {
-	var p Page
+	type page Page
+	var p struct {
+		page
+		Documents []wireDoc `json:"documents"`
+	}
 	if err := q.c.do(ctx, http.MethodPost, "/v1/query", q.req, nil, &p); err != nil {
 		return nil, err
 	}
-	for _, d := range p.Documents {
-		d.Exists = true
+	out := Page(p.page)
+	out.Documents = make([]*Snapshot, len(p.Documents))
+	for i, d := range p.Documents {
+		s, err := q.c.snapshot(d, true)
+		if err != nil {
+			return nil, err
+		}
+		out.Documents[i] = s
 	}
-	return &p, nil
+	return &out, nil
 }
 
 // All runs the query page by page and returns every document. Pages after
@@ -175,6 +198,18 @@ type Transform struct {
 	Value any    `json:"value,omitempty"`
 }
 
+// MarshalJSON writes the transform as the Data API takes it, with the types of its
+// values.
+func (t Transform) MarshalJSON() ([]byte, error) {
+	type plain Transform
+	w := struct {
+		plain
+		Types map[string]string `json:"types,omitempty"`
+	}{plain: plain(t)}
+	w.Value, w.Types = encodeValue(t.Value, "")
+	return json.Marshal(w)
+}
+
 // ServerTimestamp sets field to the commit time.
 func ServerTimestamp(field string) Transform { return Transform{Field: field, Op: "serverTimestamp"} }
 
@@ -194,12 +229,13 @@ func ArrayRemove(field string, v ...any) Transform {
 }
 
 type write struct {
-	Op         string      `json:"op"`
-	Path       string      `json:"path"`
-	Data       Data        `json:"data,omitempty"`
-	UpdateMask []string    `json:"updateMask,omitempty"`
-	IfVersion  *int64      `json:"ifVersion,omitempty"`
-	Transforms []Transform `json:"transforms,omitempty"`
+	Op         string            `json:"op"`
+	Path       string            `json:"path"`
+	Data       Data              `json:"data,omitempty"`
+	Types      map[string]string `json:"types,omitempty"`
+	UpdateMask []string          `json:"updateMask,omitempty"`
+	IfVersion  *int64            `json:"ifVersion,omitempty"`
+	Transforms []Transform       `json:"transforms,omitempty"`
 }
 
 // CommitResult is a committed batch or transaction: one WriteResult per
@@ -231,7 +267,8 @@ func With(t ...Transform) BatchOption {
 }
 
 func (b *Batch) add(op string, d DocumentRef, data Data, mask []string, opts []BatchOption) *Batch {
-	w := write{Op: op, Path: d.Path, Data: data, UpdateMask: mask}
+	data, types := encodeData(data, mask != nil)
+	w := write{Op: op, Path: d.Path, Data: data, Types: types, UpdateMask: mask}
 	for _, o := range opts {
 		o(&w)
 	}
