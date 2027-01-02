@@ -1,11 +1,11 @@
 // liveSeam: a seam for pages that live longer than a switch. Its references
 // and listeners follow the flags, a transaction stays on one side, and the
 // writes that have no answer yet can be listed (README.md, "Long-lived pages").
-import { FlyerbaseError, newId, placed } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
+import { FlyerbaseError, like, newId, placed, plainData, typedDocument, typedQuery } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
 import { isDocRef } from "./firestore.js";
-import { above, like, withRef, withRefs } from "./refs.js";
+import { above, withRef, withRefs } from "./refs.js";
 import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 /** A write that has no answer yet. */
@@ -268,6 +268,11 @@ class LiveDoc implements DocRef {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
+  withConverter<U>(converter: Converter<U>): DocRef<U>;
+  withConverter(converter: null): DocRef;
+  withConverter<U>(converter: Converter<U> | null): DocRef<U> {
+    return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
+  }
   get parent(): CollRef {
     return this.store.collection(above(this.path));
   }
@@ -307,6 +312,11 @@ class LiveQuery implements QueryRef {
   ) {}
   private with(step: (q: QueryRef) => QueryRef): QueryRef {
     return new LiveQuery(this.store, (s) => step(this.on(s)));
+  }
+  withConverter<U>(converter: Converter<U>): QueryRef<U>;
+  withConverter(converter: null): QueryRef;
+  withConverter<U>(converter: Converter<U> | null): QueryRef<U> {
+    return typedQuery<QueryRef>(this, converter) as unknown as QueryRef<U>;
   }
   where(field: string, op: WhereOp, value: unknown): QueryRef;
   where(f: FilterShape): QueryRef;
@@ -359,6 +369,16 @@ class LiveColl extends LiveQuery implements CollRef {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
+  override withConverter<U>(converter: Converter<U>): CollRef<U>;
+  override withConverter(converter: null): CollRef;
+  override withConverter<U>(converter: Converter<U> | null): CollRef<U> {
+    return typedQuery<CollRef>(this, converter) as unknown as CollRef<U>;
+  }
+  async add(data: Data): Promise<DocRef> {
+    const ref = this.doc();
+    await ref.set(data);
+    return ref;
+  }
   get parent(): DocRef | null {
     const p = above(this.path);
     return p === "" ? null : this.store.doc(p);
@@ -387,7 +407,7 @@ function since(last: QuerySnap, snap: QuerySnap): QuerySnap {
 /** JSON with sorted keys, and references by their path. */
 const stable = (v: unknown) => JSON.stringify(v, (_, x: unknown) => (isDocRef(x) ? { $reference: x.path } : x !== null && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
-function liveRef(live: Live, ref: DocRef): LiveDoc {
+function liveRef(live: Live, ref: DocRef<unknown>): LiveDoc {
   if (ref instanceof LiveDoc && ref.store.live === live) return ref;
   throw new Error(`${ref.path}: a reference from another store; use this seam's doc()`);
 }
@@ -397,21 +417,23 @@ class LiveBatch implements Batch {
   private readonly ops: { ref: LiveDoc; add: (b: Batch, r: DocRef) => unknown }[] = [];
   private committed = false;
   constructor(private readonly store: LiveStore) {}
-  private op(ref: DocRef, add: (b: Batch, r: DocRef) => unknown): this {
+  private op(ref: DocRef<unknown>, add: (b: Batch, r: DocRef) => unknown): this {
     if (this.committed) throw new Error("the batch was committed");
     this.ops.push({ ref: liveRef(this.store.live, ref), add });
     return this;
   }
-  create(ref: DocRef, data: Data): this {
-    return this.op(ref, (b, r) => b.create(r, data));
+  create(ref: DocRef<unknown>, data: unknown): this {
+    const plain = plainData(ref, data);
+    return this.op(ref, (b, r) => b.create(r, plain));
   }
-  set(ref: DocRef, data: Data, opts?: SetOptions): this {
-    return this.op(ref, (b, r) => b.set(r, data, opts));
+  set(ref: DocRef<unknown>, data: unknown, opts?: SetOptions): this {
+    const plain = plainData(ref, data, opts);
+    return this.op(ref, (b, r) => b.set(r, plain, opts));
   }
-  update(ref: DocRef, fields: Data, opts?: WriteOptions): this {
+  update(ref: DocRef<unknown>, fields: Data, opts?: WriteOptions): this {
     return this.op(ref, (b, r) => b.update(r, fields, opts));
   }
-  delete(ref: DocRef, opts?: WriteOptions): this {
+  delete(ref: DocRef<unknown>, opts?: WriteOptions): this {
     return this.op(ref, (b, r) => b.delete(r, opts));
   }
   async commit(): Promise<unknown> {
@@ -443,7 +465,7 @@ class LiveTx implements Tx {
     private readonly slices: Set<string>,
     private readonly paths: string[],
   ) {}
-  private ref(ref: DocRef, write: boolean): DocRef {
+  private ref(ref: DocRef<unknown>, write: boolean): DocRef {
     const r = liveRef(this.live, ref);
     this.slices.add(r.store.slice);
     if (write) {
@@ -452,22 +474,22 @@ class LiveTx implements Tx {
     }
     return this.on.doc(r.path);
   }
-  async get(ref: DocRef): Promise<DocSnap> {
+  async get<T>(ref: DocRef<T>): Promise<DocSnap<T>> {
     return withRef(await this.t.get(this.ref(ref, false)), ref);
   }
-  create(ref: DocRef, data: Data): this {
-    this.t.create(this.ref(ref, true), data);
+  create(ref: DocRef<unknown>, data: unknown): this {
+    this.t.create(this.ref(ref, true), plainData(ref, data));
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: SetOptions): this {
-    this.t.set(this.ref(ref, true), data, opts);
+  set(ref: DocRef<unknown>, data: unknown, opts?: SetOptions): this {
+    this.t.set(this.ref(ref, true), plainData(ref, data, opts), opts);
     return this;
   }
-  update(ref: DocRef, fields: Data, opts?: WriteOptions): this {
+  update(ref: DocRef<unknown>, fields: Data, opts?: WriteOptions): this {
     this.t.update(this.ref(ref, true), fields, opts);
     return this;
   }
-  delete(ref: DocRef, opts?: WriteOptions): this {
+  delete(ref: DocRef<unknown>, opts?: WriteOptions): this {
     this.t.delete(this.ref(ref, true), opts);
     return this;
   }

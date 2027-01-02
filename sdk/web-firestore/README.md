@@ -36,8 +36,8 @@ npm install ./flyerbase-web-*.tgz firebase
 
 `DataStore` is what both sides provide: `doc`, `collection`, `collectionGroup`, `where`,
 `orderBy`, `limit`, `limitToLast`, `startAfter`, `startAt`, `endBefore`, `endAt`, `get`,
-`count`, `aggregate`, `create`, `set`, `update`, `delete`, `onSnapshot`, `batch` and `runTransaction`. The
-`Flyerbase` client satisfies it as is; `firestoreAdapter(firestore)` provides
+`count`, `aggregate`, `add`, `create`, `set`, `update`, `delete`, `onSnapshot`, `batch` and
+`runTransaction`. The `Flyerbase` client satisfies it as is; `firestoreAdapter(firestore)` provides
 it over Firestore.
 
 - **Values** have the same form from either store: a time is a `Timestamp`, a
@@ -52,6 +52,8 @@ it over Firestore.
 - **A reference in a document** belongs to the store that the document came from.
   To follow it through the seam, take its path:
   `data.store("users").doc(post.author.path)`.
+- **`withConverter`** works on both sides and through the seams, also with a
+  `FirestoreDataConverter`. It gets and gives the values of `@flyerbase/web`.
 - **A snapshot's `ref`** is the seam's own reference, and so is what its `parent` and
   `collection()` give: a write through it goes where the slice's writes go, also while
   its reads come from the other side.

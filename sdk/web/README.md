@@ -72,6 +72,21 @@ Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
 `throttled` is true for 429, too many requests from this user or address, and
 `retryAfter` is how many seconds to wait, if the server said.
 
+### An app's own objects
+
+```ts
+const posts = db.collection("posts").withConverter<Post>({
+  toFirestore: (post) => ({ title: post.title, at: post.createdAt }),
+  fromFirestore: (snap) => new Post(snap.id, snap.data().title, snap.data().at.toDate()),
+});
+const ref = await posts.add(new Post("", "Hello", new Date()));
+const newest = (await posts.orderBy("at", "desc").limit(1).get()).docs[0].data(); // a Post
+```
+
+A converter that was written for Firebase can be passed as it is, and does the same: it holds for
+reads, listeners, `add`, `create` and `set`, in batches and transactions too. `update` and filters
+take the fields as they are stored, and `snap.get(field)` gives them.
+
 ### Counters, lists, server times and merges
 
 ```ts

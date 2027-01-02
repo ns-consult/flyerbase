@@ -163,6 +163,8 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - Snapshots of `@flyerbase/web` and `@flyerbase/web-firestore` have `ref` and `forEach`, documents have
   `collection()`, collections have `parent`, and a listener's changes have `oldIndex` and `newIndex`,
   as Firebase's have.
+- `withConverter` and `add` in `@flyerbase/web` and `@flyerbase/web-firestore`: typed documents, also with a
+  converter that was written for Firebase ([how they work](sdk/web/README.md#an-apps-own-objects)).
 - `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
   and `set` with `merge` or `mergeFields`, and `@flyerbase/web-firestore` takes them on both sides
   ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))

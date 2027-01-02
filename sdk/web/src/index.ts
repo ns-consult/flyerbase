@@ -25,6 +25,8 @@ export {
   type UploadData,
   type UploadOptions,
 } from "./storage.js";
+import { plainData, plainSnapshot, typedDocument, typedQuery, type Converter, type PartialWithFieldValue, type WithFieldValue } from "./typed.js";
+export { like, plainData, typedDocument, typedQuery, typedSnapshot, type Converter, type PartialWithFieldValue, type WithFieldValue } from "./typed.js";
 import { FieldValue, takeFieldValues, transformed, wireTransform, withResults, type Transform } from "./field-values.js";
 export { arrayRemove, arrayUnion, deleteField, increment, serverTimestamp, FieldValue, type Transform } from "./field-values.js";
 import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
@@ -208,7 +210,7 @@ export interface SetOptions extends WriteOptions {
   mergeFields?: readonly string[];
 }
 
-export class DocumentSnapshot {
+export class DocumentSnapshot<T = Data> {
   constructor(
     readonly path: string,
     private readonly fields: Data | undefined,
@@ -227,7 +229,7 @@ export class DocumentSnapshot {
     private readonly db?: Flyerbase,
   ) {}
   /** The document itself, to write to it or to go on from it. */
-  get ref(): DocumentReference {
+  get ref(): DocumentReference<T> {
     if (!this.db) throw new Error(`${this.path}: this snapshot was made without a database`);
     return new DocumentReference(this.db, this.path);
   }
@@ -241,10 +243,10 @@ export class DocumentSnapshot {
    * The document's fields. Timestamps, bytes, geopoints and document
    * references come back as Timestamp, Bytes, GeoPoint and DocumentReference.
    */
-  data(): Data | undefined {
+  data(): T | undefined {
     if (this.fields === undefined) return undefined;
     const db = this.db;
-    return decodeData(structuredClone(this.fields), this.types, (p) => (db ? new DocumentReference(db, p) : p));
+    return decodeData(structuredClone(this.fields), this.types, (p) => (db ? new DocumentReference(db, p) : p)) as T;
   }
   /** @internal The fields as the Data API holds them: plain JSON, with types naming the rest. */
   raw(): Data | undefined {
@@ -268,22 +270,22 @@ export class DocumentSnapshot {
 
 export type ChangeType = "added" | "modified" | "removed";
 
-export interface DocumentChange {
+export interface DocumentChange<T = Data> {
   type: ChangeType;
-  doc: DocumentSnapshot;
+  doc: DocumentSnapshot<T>;
   /** Where the document was in the list, once the changes before this one are applied; -1 if it is new. */
   oldIndex: number;
   /** Where it goes then, with itself taken out; -1 if it was removed. */
   newIndex: number;
 }
 
-export class QuerySnapshot {
+export class QuerySnapshot<T = Data> {
   constructor(
-    readonly docs: DocumentSnapshot[],
+    readonly docs: DocumentSnapshot<T>[],
     /** The log sequence the results are consistent with. */
     readonly readAt: number,
     /** Changes since the previous snapshot of a listener; all added for the first. */
-    readonly changes: DocumentChange[],
+    readonly changes: DocumentChange<T>[],
     /** Cursor for the next page, for get(). */
     readonly nextCursor?: string,
     /** True when this came from the local cache, not the server. */
@@ -305,7 +307,7 @@ export class QuerySnapshot {
   get empty(): boolean {
     return this.docs.length === 0;
   }
-  forEach(fn: (doc: DocumentSnapshot) => void): void {
+  forEach(fn: (doc: DocumentSnapshot<T>) => void): void {
     for (const d of this.docs) fn(d);
   }
 }
@@ -1027,7 +1029,7 @@ export class Flyerbase {
   }
 }
 
-export class DocumentReference {
+export class DocumentReference<T = Data> {
   constructor(
     readonly db: Flyerbase,
     readonly path: string,
@@ -1035,8 +1037,14 @@ export class DocumentReference {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
-  get parent(): CollectionReference {
-    return new CollectionReference(this.db, this.path.slice(0, this.path.lastIndexOf("/")));
+  get parent(): CollectionReference<T> {
+    return new CollectionReference<T>(this.db, this.path.slice(0, this.path.lastIndexOf("/")));
+  }
+  /** The same document with an app's own objects for data, as Firebase's withConverter; null takes the converter away. */
+  withConverter<U>(converter: Converter<U>): DocumentReference<U>;
+  withConverter(converter: null): DocumentReference;
+  withConverter<U>(converter: Converter<U> | null): DocumentReference<U> {
+    return typedDocument(this, converter) as unknown as DocumentReference<U>;
   }
   /** A collection under the document, such as a post's comments. */
   collection(path: string): CollectionReference {
@@ -1050,14 +1058,14 @@ export class DocumentReference {
    * read that can't reach the server returns the cached state, marked
    * fromCache; source picks the server or the cache explicitly.
    */
-  async get(opts: GetOptions = {}): Promise<DocumentSnapshot> {
+  async get(opts: GetOptions = {}): Promise<DocumentSnapshot<T>> {
     const source = opts.source ?? "default";
     if (source === "cache") return this.fromCache();
     const params = new URLSearchParams();
     if (opts.minVersion) params.set("minVersion", String(opts.minVersion));
     if (opts.consistency) params.set("consistency", opts.consistency);
     const q = params.size > 0 ? `?${params}` : "";
-    let snap: DocumentSnapshot;
+    let snap: DocumentSnapshot<Data>;
     try {
       snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`), this.db);
     } catch (e) {
@@ -1066,7 +1074,7 @@ export class DocumentReference {
       } else {
         if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
           const c = await this.db.cached((c) => c.getDoc(this.path));
-          if (c) return cachedSnapshot(c, this.db);
+          if (c) return cachedSnapshot(c, this.db) as DocumentSnapshot<T>;
         }
         throw e;
       }
@@ -1078,27 +1086,29 @@ export class DocumentReference {
       const cur = await c.getDoc(this.path);
       return c.putDocs([{ path: this.path, version: cur?.version ?? 0 }]);
     });
-    return snap;
+    return snap as DocumentSnapshot<T>;
   }
 
-  private async fromCache(): Promise<DocumentSnapshot> {
+  private async fromCache(): Promise<DocumentSnapshot<T>> {
     if (!this.db.cache) throw new Error("source cache needs a cache in FlyerbaseOptions");
     const c = await this.db.cached((c) => c.getDoc(this.path));
     if (!c) throw new FlyerbaseError(404, `${this.path} is not in the cache`);
-    return cachedSnapshot(c, this.db);
+    return cachedSnapshot(c, this.db) as DocumentSnapshot<T>;
   }
 
   /**
    * Creates the document; fails with 409 if it exists. With offlineWrites,
    * this and the other writes resolve once the server has the write.
    */
-  create(data: Data): Promise<WriteResult> {
-    return this.db.write({ path: this.path, ...encodeWrite("create", data) });
+  create(data: WithFieldValue<T>): Promise<WriteResult> {
+    return this.db.write({ path: this.path, ...encodeWrite("create", data as Data) });
   }
 
   /** Writes the whole document, creating it if needed; with merge, only the fields that the data has. */
-  set(data: Data, opts: SetOptions = {}): Promise<WriteResult> {
-    return this.db.write({ path: this.path, ...encodeSet(data, opts), ifVersion: opts.ifVersion });
+  set(data: WithFieldValue<T>): Promise<WriteResult>;
+  set(data: PartialWithFieldValue<T>, opts: SetOptions | undefined): Promise<WriteResult>;
+  set(data: PartialWithFieldValue<T>, opts: SetOptions = {}): Promise<WriteResult> {
+    return this.db.write({ path: this.path, ...encodeSet(data as Data, opts), ifVersion: opts.ifVersion });
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
@@ -1118,7 +1128,7 @@ export class DocumentReference {
    * also when only the version or hasPendingWrites does.
    */
   onSnapshot(
-    next: (snap: DocumentSnapshot) => void,
+    next: (snap: DocumentSnapshot<T>) => void,
     error?: (e: Error) => void,
     opts: ListenOptions = {},
   ): Unsubscribe {
@@ -1132,7 +1142,7 @@ export class DocumentReference {
       const key = snapshotKey(snap, opts.includeMetadataChanges === true);
       if (key === shown) return;
       shown = key;
-      next(snap);
+      next(snap as DocumentSnapshot<T>);
     };
     const unwatch = this.db.watch({
       local: (path) => ready && path === this.path && emit(),
@@ -1165,7 +1175,7 @@ export class DocumentReference {
 /** A document that a query begins or ends at, such as one of a QuerySnapshot's docs. */
 export interface CursorDocument {
   readonly path: string;
-  data(): Data | undefined;
+  data(): unknown;
 }
 
 /** What a query asks beside the Data API's own form of it. */
@@ -1176,15 +1186,15 @@ interface Window {
   last?: boolean;
 }
 
-export class Query {
+export class Query<T = Data> {
   constructor(
     readonly db: Flyerbase,
     protected readonly q: QueryJSON,
     private readonly window: Window = {},
   ) {}
 
-  private with(q: Partial<QueryJSON>, window: Window = {}): Query {
-    return new Query(this.db, { ...this.q, ...q }, { ...this.window, ...window });
+  private with(q: Partial<QueryJSON>, window: Window = {}): Query<T> {
+    return new Query<T>(this.db, { ...this.q, ...q }, { ...this.window, ...window });
   }
 
   /**
@@ -1204,7 +1214,7 @@ export class Query {
     const turned = last === true || ends;
     const q: QueryJSON = turned ? { ...this.q, orderBy: reversed(this.q) } : this.q;
     if (!cursor) return { q, turned };
-    const doc = cursor.doc instanceof DocumentSnapshot ? { data: cursor.doc.raw(), types: cursor.doc.types } : encoded(cursor.doc.data());
+    const doc = cursor.doc instanceof DocumentSnapshot ? { data: cursor.doc.raw(), types: cursor.doc.types } : encoded(plainSnapshot(cursor.doc).data() as Data | undefined);
     if (!doc.data) throw new FlyerbaseError(400, `${cursor.at}(): there is no document ${cursor.doc.path}`);
     let token: string;
     try {
@@ -1216,41 +1226,47 @@ export class Query {
   }
 
   /** Adds a filter: a field, operator and value, or one from or(), and() or filter(). */
-  where(field: string, op: WhereOp, value: unknown): Query;
-  where(f: FilterShape): Query;
-  where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
+  /** The same query with an app's own objects for data, as Firebase's withConverter; null takes the converter away. */
+  withConverter<U>(converter: Converter<U>): Query<U>;
+  withConverter(converter: null): Query;
+  withConverter<U>(converter: Converter<U> | null): Query<U> {
+    return typedQuery(this, converter) as unknown as Query<U>;
+  }
+  where(field: string, op: WhereOp, value: unknown): Query<T>;
+  where(f: FilterShape): Query<T>;
+  where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query<T> {
     refuseUndefined(typeof f === "string" ? { field: f, op: op!, value } : f);
     const next = typeof f === "string" ? { field: f, op: op!, ...encodeFilterValue(value, isRef) } : encodeFilter(f);
     return this.with({ where: [...(this.q.where ?? []), next] });
   }
-  orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
+  orderBy(field: string, direction: "asc" | "desc" = "asc"): Query<T> {
     return this.with({ orderBy: [...(this.q.orderBy ?? []), { field, direction }] });
   }
   /** At most the first n matches. Without a limit, get() and onSnapshot() have every match. */
-  limit(n: number): Query {
+  limit(n: number): Query<T> {
     if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limit() needs a whole number above 0, not ${n}`);
     return this.with({ limit: n }, { last: false });
   }
   /** At most the last n matches, in the query's order, such as the newest messages of a chat. Needs an orderBy(). */
-  limitToLast(n: number): Query {
+  limitToLast(n: number): Query<T> {
     if (!Number.isInteger(n) || n < 1) throw new FlyerbaseError(400, `limitToLast() needs a whole number above 0, not ${n}`);
     return this.with({ limit: n }, { last: true });
   }
   /** Continues after a page: pass a QuerySnapshot's nextCursor, or the last document that you have. */
-  startAfter(cursor: string | CursorDocument): Query {
+  startAfter(cursor: string | CursorDocument): Query<T> {
     if (typeof cursor !== "object") return this.with({ startAt: undefined, startAfter: cursor }, { cursor: undefined });
     return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "startAfter", doc: cursor } });
   }
-  startAt(cursor: string | CursorDocument): Query {
+  startAt(cursor: string | CursorDocument): Query<T> {
     if (typeof cursor !== "object") return this.with({ startAfter: undefined, startAt: cursor }, { cursor: undefined });
     return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "startAt", doc: cursor } });
   }
   /** Only the matches before a document: with limitToLast(), the page before the one that begins with it. */
-  endBefore(doc: CursorDocument): Query {
+  endBefore(doc: CursorDocument): Query<T> {
     return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "endBefore", doc } });
   }
   /** Only the matches up to a document, and that one. */
-  endAt(doc: CursorDocument): Query {
+  endAt(doc: CursorDocument): Query<T> {
     return this.with({ startAt: undefined, startAfter: undefined }, { cursor: { at: "endAt", doc } });
   }
 
@@ -1292,7 +1308,7 @@ export class Query {
    * state, marked fromCache. A cached document is not checked against the
    * query again, so one that changed since may no longer match.
    */
-  async get(opts: QueryGetOptions = {}): Promise<QuerySnapshot> {
+  async get(opts: QueryGetOptions = {}): Promise<QuerySnapshot<T>> {
     const source = opts.source ?? "default";
     const { q, turned } = this.sent();
     const key = JSON.stringify(q);
@@ -1325,7 +1341,7 @@ export class Query {
       turned ? undefined : res.nextCursor,
       false,
       res.positions,
-    );
+    ) as QuerySnapshot<T>;
   }
 
   /** The query's documents, in pages when it asks for more than one holds. */
@@ -1351,7 +1367,7 @@ export class Query {
     }
   }
 
-  private async fromCache(key: string, turned: boolean): Promise<QuerySnapshot | undefined> {
+  private async fromCache(key: string, turned: boolean): Promise<QuerySnapshot<T> | undefined> {
     return this.db.cached(async (c) => {
       const q = await c.getQuery(key);
       if (!q) return undefined;
@@ -1361,7 +1377,7 @@ export class Query {
         if (d?.data) docs.push(cachedSnapshot(d, this.db));
       }
       if (turned) docs.reverse();
-      return new QuerySnapshot(docs, q.readAt, allAdded(docs), undefined, true);
+      return new QuerySnapshot(docs, q.readAt, allAdded(docs), undefined, true) as QuerySnapshot<T>;
     });
   }
 
@@ -1382,7 +1398,7 @@ export class Query {
    * includeMetadataChanges, also when only versions or hasPendingWrites do.
    */
   onSnapshot(
-    next: (snap: QuerySnapshot) => void,
+    next: (snap: QuerySnapshot<T>) => void,
     error?: (e: Error) => void,
     opts: ListenOptions = {},
   ): Unsubscribe {
@@ -1444,7 +1460,7 @@ export class Query {
       const changes = diff(shown, v, meta);
       shown = v;
       shownKey = key;
-      next(new QuerySnapshot(v.slice(), readAt, changes));
+      next(new QuerySnapshot(v.slice(), readAt, changes) as QuerySnapshot<T>);
     };
 
     const unwatch = this.db.watch({
@@ -1500,7 +1516,7 @@ export class Query {
   }
 }
 
-export class CollectionReference extends Query {
+export class CollectionReference<T = Data> extends Query<T> {
   constructor(
     db: Flyerbase,
     readonly path: string,
@@ -1515,8 +1531,20 @@ export class CollectionReference extends Query {
     const end = this.path.lastIndexOf("/");
     return end < 0 ? null : new DocumentReference(this.db, this.path.slice(0, end));
   }
-  doc(id?: string): DocumentReference {
-    return new DocumentReference(this.db, `${this.path}/${id ?? newId()}`);
+  /** The same collection with an app's own objects for data, as Firebase's withConverter; null takes the converter away. */
+  override withConverter<U>(converter: Converter<U>): CollectionReference<U>;
+  override withConverter(converter: null): CollectionReference;
+  override withConverter<U>(converter: Converter<U> | null): CollectionReference<U> {
+    return typedQuery(this, converter) as unknown as CollectionReference<U>;
+  }
+  /** Writes a new document with a name of its own, and gives its reference. */
+  async add(data: WithFieldValue<T>): Promise<DocumentReference<T>> {
+    const ref = this.doc();
+    await ref.create(data);
+    return ref;
+  }
+  doc(id?: string): DocumentReference<T> {
+    return new DocumentReference<T>(this.db, `${this.path}/${id ?? newId()}`);
   }
 
   /**
@@ -1575,23 +1603,31 @@ export interface CommitResult {
 /** What one batch or transaction may hold; the Data API refuses more (400). */
 export const transactionLimits = { reads: 500, writes: 500 } as const;
 
+/** A document that a batch or transaction reads or writes: a DocumentReference, whose data is a T. */
+export interface DocumentTarget<T> {
+  readonly path: string;
+  get(): Promise<{ data(): T | undefined }>;
+}
+
 export class WriteBatch {
   protected writes: BatchWriteJSON[] = [];
   constructor(protected readonly db: Flyerbase) {}
 
-  create(ref: DocumentReference, data: Data): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("create", data) }));
+  create<T>(ref: DocumentTarget<T>, data: WithFieldValue<T>): this {
+    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("create", plainData(ref, data)) }));
     return this;
   }
-  set(ref: DocumentReference, data: Data, opts: SetOptions = {}): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeSet(data, opts), ifVersion: opts.ifVersion }));
+  set<T>(ref: DocumentTarget<T>, data: WithFieldValue<T>): this;
+  set<T>(ref: DocumentTarget<T>, data: PartialWithFieldValue<T>, opts: SetOptions | undefined): this;
+  set<T>(ref: DocumentTarget<T>, data: PartialWithFieldValue<T>, opts: SetOptions = {}): this {
+    this.writes.push(wireWrite({ path: ref.path, ...encodeSet(plainData(ref, data, opts), opts), ifVersion: opts.ifVersion }));
     return this;
   }
-  update(ref: DocumentReference, fields: Data, opts: WriteOptions = {}): this {
+  update<T>(ref: DocumentTarget<T>, fields: Data, opts: WriteOptions = {}): this {
     this.writes.push(wireWrite({ path: ref.path, ...encodeWrite("update", fields), ifVersion: opts.ifVersion }));
     return this;
   }
-  delete(ref: DocumentReference, opts: WriteOptions = {}): this {
+  delete<T>(ref: DocumentTarget<T>, opts: WriteOptions = {}): this {
     this.writes.push({ op: "delete", path: ref.path, ifVersion: opts.ifVersion });
     return this;
   }
@@ -1626,13 +1662,13 @@ export class Transaction extends WriteBatch {
    * projection that is behind shows would lose at the commit. The options are
    * as for DocumentReference.get.
    */
-  async get(ref: DocumentReference, opts: Pick<GetOptions, "minVersion" | "consistency"> = {}): Promise<DocumentSnapshot> {
+  async get<T>(ref: DocumentTarget<T>, opts: Pick<GetOptions, "minVersion" | "consistency"> = {}): Promise<DocumentSnapshot<T>> {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
     const floor = this.floors.get(ref.path);
     const minVersion = floor === undefined ? opts.minVersion : Math.max(floor, opts.minVersion ?? 0);
-    let snap: DocumentSnapshot;
+    let snap: DocumentSnapshot<T>;
     try {
-      snap = await ref.get({ minVersion, consistency: opts.consistency ?? "strong", source: "server" });
+      snap = await (ref as DocumentReference<T>).get({ minVersion, consistency: opts.consistency ?? "strong", source: "server" });
     } catch (e) {
       if (e instanceof FlyerbaseError && e.status === 503) this.retry = e;
       throw e;

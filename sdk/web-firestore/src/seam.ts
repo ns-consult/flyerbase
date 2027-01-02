@@ -1,7 +1,7 @@
 // seam: the one place an app decides, per slice, whether reads and writes
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
-import { newId } from "@flyerbase/web";
-import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
+import { newId, plainData, typedDocument, typedQuery } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Converter, CursorDocument, FilterShape } from "@flyerbase/web";
 import { above, withRef, withRefs } from "./refs.js";
 import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
@@ -80,7 +80,7 @@ class Split implements DataStore {
 
 const trim = (p: string) => p.replace(/^\/+|\/+$/g, "");
 
-const writeRef = (r: DocRef) => (r instanceof SplitDoc ? r.w : r);
+const writeRef = (r: DocRef<unknown>): DocRef<unknown> => (r instanceof SplitDoc ? r.w : r);
 
 class SplitDoc implements DocRef {
   constructor(
@@ -93,6 +93,11 @@ class SplitDoc implements DocRef {
   }
   get id(): string {
     return this.r.id;
+  }
+  withConverter<U>(converter: Converter<U>): DocRef<U>;
+  withConverter(converter: null): DocRef;
+  withConverter<U>(converter: Converter<U> | null): DocRef<U> {
+    return typedDocument<DocRef>(this, converter) as unknown as DocRef<U>;
   }
   get parent(): CollRef {
     return this.s.collection(above(this.path));
@@ -125,6 +130,11 @@ class SplitQuery implements QueryRef {
     protected readonly s: Split,
     readonly q: QueryRef,
   ) {}
+  withConverter<U>(converter: Converter<U>): QueryRef<U>;
+  withConverter(converter: null): QueryRef;
+  withConverter<U>(converter: Converter<U> | null): QueryRef<U> {
+    return typedQuery<QueryRef>(this, converter) as unknown as QueryRef<U>;
+  }
   where(field: string, op: WhereOp, value: unknown): QueryRef;
   where(f: FilterShape): QueryRef;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): QueryRef {
@@ -176,6 +186,16 @@ class SplitColl extends SplitQuery implements CollRef {
   get id(): string {
     return (this.q as CollRef).id;
   }
+  override withConverter<U>(converter: Converter<U>): CollRef<U>;
+  override withConverter(converter: null): CollRef;
+  override withConverter<U>(converter: Converter<U> | null): CollRef<U> {
+    return typedQuery<CollRef>(this, converter) as unknown as CollRef<U>;
+  }
+  async add(data: Data): Promise<DocRef> {
+    const ref = this.doc();
+    await ref.set(data);
+    return ref;
+  }
   get parent(): DocRef | null {
     const p = above(this.path);
     return p === "" ? null : this.s.doc(p);
@@ -187,19 +207,19 @@ class SplitColl extends SplitQuery implements CollRef {
 
 class SplitBatch implements Batch {
   constructor(private readonly b: Batch) {}
-  create(ref: DocRef, data: Data): this {
-    this.b.create(writeRef(ref), data);
+  create(ref: DocRef<unknown>, data: unknown): this {
+    this.b.create(writeRef(ref), plainData(ref, data));
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: SetOptions): this {
-    this.b.set(writeRef(ref), data, opts);
+  set(ref: DocRef<unknown>, data: unknown, opts?: SetOptions): this {
+    this.b.set(writeRef(ref), plainData(ref, data, opts), opts);
     return this;
   }
-  update(ref: DocRef, fields: Data, opts?: WriteOptions): this {
+  update(ref: DocRef<unknown>, fields: Data, opts?: WriteOptions): this {
     this.b.update(writeRef(ref), fields, opts);
     return this;
   }
-  delete(ref: DocRef, opts?: WriteOptions): this {
+  delete(ref: DocRef<unknown>, opts?: WriteOptions): this {
     this.b.delete(writeRef(ref), opts);
     return this;
   }
@@ -211,22 +231,22 @@ class SplitBatch implements Batch {
 /** A transaction on the write store: its reads come from there too, so they are checked at commit. */
 class SplitTx implements Tx {
   constructor(private readonly t: Tx) {}
-  async get(ref: DocRef): Promise<DocSnap> {
+  async get<T>(ref: DocRef<T>): Promise<DocSnap<T>> {
     return withRef(await this.t.get(writeRef(ref)), ref);
   }
-  create(ref: DocRef, data: Data): this {
-    this.t.create(writeRef(ref), data);
+  create(ref: DocRef<unknown>, data: unknown): this {
+    this.t.create(writeRef(ref), plainData(ref, data));
     return this;
   }
-  set(ref: DocRef, data: Data, opts?: SetOptions): this {
-    this.t.set(writeRef(ref), data, opts);
+  set(ref: DocRef<unknown>, data: unknown, opts?: SetOptions): this {
+    this.t.set(writeRef(ref), plainData(ref, data, opts), opts);
     return this;
   }
-  update(ref: DocRef, fields: Data, opts?: WriteOptions): this {
+  update(ref: DocRef<unknown>, fields: Data, opts?: WriteOptions): this {
     this.t.update(writeRef(ref), fields, opts);
     return this;
   }
-  delete(ref: DocRef, opts?: WriteOptions): this {
+  delete(ref: DocRef<unknown>, opts?: WriteOptions): this {
     this.t.delete(writeRef(ref), opts);
     return this;
   }
