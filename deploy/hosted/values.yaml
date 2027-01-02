@@ -4,7 +4,7 @@ images:
   # .github/workflows/images.yml pins them on main, and then every app gets them.
   digests:
     # Runs the functions of apps (ADR-0025). Empty: no app can have any.
-    flyerbase-app-functions: "sha256:4084d7b8d35a55aa9a4c3cff3498adc7b7518516f1f26163b7ddeed4fb6a2c00"
+    flyerbase-app-functions: "sha256:db064e89088d28b9283eb3b986f1112c83488b207d8ed9e8901dce51285ee7c0"
     flyerbase-auth: "sha256:f39fc147d3686c18eb837105fd5dfa4f199092e228b7a940deec56ea55a01f8d"
     flyerbase-data: "sha256:5462fcfa454d4f31b5cb22a75085fe2549681e4305561edb0faf13579b3439ae"
     flyerbase-hosting: "sha256:eb0c01934c0d8cdd4e82d16d1e61583bb1a4c5611720f7adb16ed6d431a89c11"
