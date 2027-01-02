@@ -160,6 +160,9 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
 - `@flyerbase/web` and `@flyerbase/web-firestore` have `limitToLast`, `endBefore` and `endAt`, and a
   query can start or end at a document on screen, so a chat shows its newest and pages back
   ([sdk/web/README.md](sdk/web/README.md)).
+- Snapshots of `@flyerbase/web` and `@flyerbase/web-firestore` have `ref` and `forEach`, documents have
+  `collection()`, collections have `parent`, and a listener's changes have `oldIndex` and `newIndex`,
+  as Firebase's have.
 - `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
   and `set` with `merge`, and `@flyerbase/web-firestore` takes them on both sides
   ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))

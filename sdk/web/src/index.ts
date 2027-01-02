@@ -220,6 +220,11 @@ export class DocumentSnapshot {
     /** @internal For document references in the data. */
     private readonly db?: Flyerbase,
   ) {}
+  /** The document itself, to write to it or to go on from it. */
+  get ref(): DocumentReference {
+    if (!this.db) throw new Error(`${this.path}: this snapshot was made without a database`);
+    return new DocumentReference(this.db, this.path);
+  }
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
@@ -260,6 +265,10 @@ export type ChangeType = "added" | "modified" | "removed";
 export interface DocumentChange {
   type: ChangeType;
   doc: DocumentSnapshot;
+  /** Where the document was in the list, once the changes before this one are applied; -1 if it is new. */
+  oldIndex: number;
+  /** Where it goes then, with itself taken out; -1 if it was removed. */
+  newIndex: number;
 }
 
 export class QuerySnapshot {
@@ -290,7 +299,40 @@ export class QuerySnapshot {
   get empty(): boolean {
     return this.docs.length === 0;
   }
+  forEach(fn: (doc: DocumentSnapshot) => void): void {
+    for (const d of this.docs) fn(d);
+  }
 }
+
+/** @internal Says for each change from the list before to the list after where its document was and goes. */
+export function placed<C extends { type: ChangeType; doc: { path: string } }>(
+  changes: C[],
+  before: readonly { path: string }[],
+  after: readonly { path: string }[],
+): (C & { oldIndex: number; newIndex: number })[] {
+  const list = before.map((d) => d.path);
+  const at = new Map(after.map((d, i) => [d.path, i]));
+  // The documents that still have to move aren't counted on: they may be anywhere.
+  const waiting = new Set(changes.map((c) => c.doc.path));
+  return changes.map((c) => {
+    const { path } = c.doc;
+    const oldIndex = c.type === "added" ? -1 : list.indexOf(path);
+    if (oldIndex >= 0) list.splice(oldIndex, 1);
+    waiting.delete(path);
+    if (c.type === "removed") return { ...c, oldIndex, newIndex: -1 };
+    const mine = at.get(path)!;
+    let newIndex = list.length;
+    while (newIndex > 0 && (waiting.has(list[newIndex - 1]) || at.get(list[newIndex - 1])! > mine)) newIndex--;
+    list.splice(newIndex, 0, path);
+    return { ...c, oldIndex, newIndex };
+  });
+}
+
+/** A change as the gateway tells it. */
+type WireChange = Pick<DocumentChange, "type" | "doc">;
+
+/** Every document as new, as the first snapshot has them. */
+const allAdded = (docs: DocumentSnapshot[]): DocumentChange[] => docs.map((doc, newIndex) => ({ type: "added", doc, oldIndex: -1, newIndex }));
 
 export type Unsubscribe = () => void;
 
@@ -962,6 +1004,10 @@ export class DocumentReference {
   get parent(): CollectionReference {
     return new CollectionReference(this.db, this.path.slice(0, this.path.lastIndexOf("/")));
   }
+  /** A collection under the document, such as a post's comments. */
+  collection(path: string): CollectionReference {
+    return this.db.collection(`${this.path}/${trimPath(path)}`);
+  }
 
   /**
    * Reads the document. minVersion waits until the projection has caught
@@ -982,7 +1028,7 @@ export class DocumentReference {
       snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`), this.db);
     } catch (e) {
       if (e instanceof FlyerbaseError && e.status === 404) {
-        snap = new DocumentSnapshot(this.path, undefined, 0);
+        snap = new DocumentSnapshot(this.path, undefined, 0, false, false, undefined, this.db);
       } else {
         if (source === "default" && opts.consistency !== "strong" && this.db.cache && unreachable(e)) {
           const c = await this.db.cached((c) => c.getDoc(this.path));
@@ -1042,7 +1088,8 @@ export class DocumentReference {
     error?: (e: Error) => void,
     opts: ListenOptions = {},
   ): Unsubscribe {
-    let current = new DocumentSnapshot(this.path, undefined, 0);
+    const gone = (version: number) => new DocumentSnapshot(this.path, undefined, version, false, false, undefined, this.db);
+    let current = gone(0);
     let ready = false;
     let shown: string | undefined;
     // Emits the server state with local writes on top, skipping a repeat.
@@ -1059,7 +1106,7 @@ export class DocumentReference {
     });
     const stop = listen(this.db, `doc=${encodeURIComponent(this.path)}${startsStrong(opts)}`, {
       snapshot: (docs, readAt) => {
-        current = docs[0] ?? new DocumentSnapshot(this.path, undefined, readAt);
+        current = docs[0] ?? gone(readAt);
         ready = true;
         void this.db.cached((c) => c.putDocs([toCached(current)]));
         this.db.serverMoved();
@@ -1067,7 +1114,7 @@ export class DocumentReference {
       },
       change: (c, _seq, _i, more) => {
         if (more) return;
-        current = c.type === "removed" ? new DocumentSnapshot(this.path, undefined, c.doc.version) : c.doc;
+        current = c.type === "removed" ? gone(c.doc.version) : c.doc;
         void this.db.cached((cache) => cache.putDocs([toCached(current)]));
         this.db.serverMoved();
         emit();
@@ -1240,7 +1287,7 @@ export class Query {
     return new QuerySnapshot(
       docs,
       res.readAt,
-      docs.map((doc) => ({ type: "added", doc })),
+      allAdded(docs),
       turned ? undefined : res.nextCursor,
       false,
       res.positions,
@@ -1280,7 +1327,7 @@ export class Query {
         if (d?.data) docs.push(cachedSnapshot(d, this.db));
       }
       if (turned) docs.reverse();
-      return new QuerySnapshot(docs, q.readAt, docs.map((doc) => ({ type: "added", doc })), undefined, true);
+      return new QuerySnapshot(docs, q.readAt, allAdded(docs), undefined, true);
     });
   }
 
@@ -1306,7 +1353,7 @@ export class Query {
     opts: ListenOptions = {},
   ): Unsubscribe {
     let docs: DocumentSnapshot[] = [];
-    let pending: { change: DocumentChange; newIndex: number }[] = [];
+    let pending: { change: WireChange; newIndex: number }[] = [];
     let ready = false;
     let readAt = 0;
     let shown: DocumentSnapshot[] = [];
@@ -1428,6 +1475,11 @@ export class CollectionReference extends Query {
   }
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  /** The document that the collection is under; null at the top. */
+  get parent(): DocumentReference | null {
+    const end = this.path.lastIndexOf("/");
+    return end < 0 ? null : new DocumentReference(this.db, this.path.slice(0, end));
   }
   doc(id?: string): DocumentReference {
     return new DocumentReference(this.db, `${this.path}/${id ?? newId()}`);
@@ -1598,14 +1650,14 @@ interface Watcher {
 function diff(a: DocumentSnapshot[], b: DocumentSnapshot[], metadata: boolean): DocumentChange[] {
   const before = new Map(a.map((d) => [d.path, d]));
   const after = new Set(b.map((d) => d.path));
-  const out: DocumentChange[] = [];
+  const out: Omit<DocumentChange, "oldIndex" | "newIndex">[] = [];
   for (const d of a) if (!after.has(d.path)) out.push({ type: "removed", doc: d });
   for (const d of b) {
     const prev = before.get(d.path);
     if (!prev) out.push({ type: "added", doc: d });
     else if (snapshotKey(prev, metadata) !== snapshotKey(d, metadata)) out.push({ type: "modified", doc: d });
   }
-  return out;
+  return placed(out, a, b);
 }
 
 function parentOf(path: string): string {
@@ -1680,7 +1732,7 @@ function encodeFilter(f: FilterShape): FilterShape {
 
 interface ListenHandlers {
   snapshot(docs: DocumentSnapshot[], readAt: number): void;
-  change(c: DocumentChange, seq: number, newIndex: number, more: boolean): void;
+  change(c: WireChange, seq: number, newIndex: number, more: boolean): void;
   /** The listener is idle and caught up with the log up to seq. */
   sync?(seq: number): void;
   error?: (e: Error) => void;
