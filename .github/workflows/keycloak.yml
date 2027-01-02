@@ -26,6 +26,7 @@ jobs:
       - name: Start Keycloak
         run: |
           IMAGE=$(sed -n 's/^ *image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' deploy/identity/keycloak.yaml)
+          hack/docker-pull.sh "$IMAGE"
           # One realm calls another at the address that the tests use, so the host's network.
           docker run -d --name keycloak --network host \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin "$IMAGE" \

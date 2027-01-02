@@ -123,13 +123,16 @@ jobs:
       FLYERBASE_TEST_S3: http://localhost:18333
       FLYERBASE_TEST_NO_SKIP: "1"
     steps:
-      # OpenFGA needs a `run` argument, which service containers cannot pass.
-      - run: docker run -d --name openfga -p 18089:8080 openfga/openfga:v1.23.1 run --playground-enabled=false
       - uses: actions/checkout@v7
+      # OpenFGA needs a `run` argument, which service containers cannot pass.
+      - run: |
+          hack/docker-pull.sh openfga/openfga:v1.23.1
+          docker run -d --name openfga -p 18089:8080 openfga/openfga:v1.23.1 run --playground-enabled=false
       # SeaweedFS for the Storage API and archive S3 tests; same version as make dev-up.
       # Each bucket takes several volumes, so the default of 8 runs out.
       - run: |
           . deploy/dev/versions.env
+          hack/docker-pull.sh "chrislusf/seaweedfs:$SEAWEEDFS_VERSION"
           docker run -d --name seaweedfs -p 18333:8333 -v "$PWD/hack/seaweedfs-s3.json:/etc/s3.json:ro" \
             "chrislusf/seaweedfs:$SEAWEEDFS_VERSION" server -dir=/data -volume.max=100 -s3 -s3.config=/etc/s3.json
       - uses: ./.github/actions/go
