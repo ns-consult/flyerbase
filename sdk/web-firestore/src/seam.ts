@@ -2,6 +2,7 @@
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
 import { newId } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
+import { above, withRef, withRefs } from "./refs.js";
 import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 export interface SeamOptions {
@@ -61,13 +62,13 @@ class Split implements DataStore {
     readonly w: DataStore,
   ) {}
   doc(path: string): DocRef {
-    return new SplitDoc(this.r.doc(path), this.w.doc(path));
+    return new SplitDoc(this, this.r.doc(path), this.w.doc(path));
   }
   collection(path: string): CollRef {
-    return new SplitColl(this, path, this.r.collection(path));
+    return new SplitColl(this, trim(path), this.r.collection(path));
   }
   collectionGroup(id: string): QueryRef {
-    return new SplitQuery(this.r.collectionGroup(id));
+    return new SplitQuery(this, this.r.collectionGroup(id));
   }
   batch(): Batch {
     return new SplitBatch(this.w.batch());
@@ -77,10 +78,13 @@ class Split implements DataStore {
   }
 }
 
+const trim = (p: string) => p.replace(/^\/+|\/+$/g, "");
+
 const writeRef = (r: DocRef) => (r instanceof SplitDoc ? r.w : r);
 
 class SplitDoc implements DocRef {
   constructor(
+    private readonly s: Split,
     readonly r: DocRef,
     readonly w: DocRef,
   ) {}
@@ -90,8 +94,14 @@ class SplitDoc implements DocRef {
   get id(): string {
     return this.r.id;
   }
-  get(): Promise<DocSnap> {
-    return this.r.get();
+  get parent(): CollRef {
+    return this.s.collection(above(this.path));
+  }
+  collection(path: string): CollRef {
+    return this.s.collection(`${this.path}/${path}`);
+  }
+  async get(): Promise<DocSnap> {
+    return withRef(await this.r.get(), this);
   }
   create(data: Data): Promise<WriteAck> {
     return this.w.create(data);
@@ -106,40 +116,43 @@ class SplitDoc implements DocRef {
     return this.w.delete(opts);
   }
   onSnapshot(next: (snap: DocSnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe {
-    return this.r.onSnapshot(next, error, opts);
+    return this.r.onSnapshot((s) => next(withRef(s, this)), error, opts);
   }
 }
 
 class SplitQuery implements QueryRef {
-  constructor(readonly q: QueryRef) {}
+  constructor(
+    protected readonly s: Split,
+    readonly q: QueryRef,
+  ) {}
   where(field: string, op: WhereOp, value: unknown): QueryRef;
   where(f: FilterShape): QueryRef;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): QueryRef {
-    return new SplitQuery(typeof f === "string" ? this.q.where(f, op!, value) : this.q.where(f));
+    return new SplitQuery(this.s, typeof f === "string" ? this.q.where(f, op!, value) : this.q.where(f));
   }
   orderBy(field: string, direction?: "asc" | "desc"): QueryRef {
-    return new SplitQuery(this.q.orderBy(field, direction));
+    return new SplitQuery(this.s, this.q.orderBy(field, direction));
   }
   limit(n: number): QueryRef {
-    return new SplitQuery(this.q.limit(n));
+    return new SplitQuery(this.s, this.q.limit(n));
   }
   limitToLast(n: number): QueryRef {
-    return new SplitQuery(this.q.limitToLast(n));
+    return new SplitQuery(this.s, this.q.limitToLast(n));
   }
   startAfter(cursor: string | CursorDocument): QueryRef {
-    return new SplitQuery(this.q.startAfter(cursor));
+    return new SplitQuery(this.s, this.q.startAfter(cursor));
   }
   startAt(cursor: string | CursorDocument): QueryRef {
-    return new SplitQuery(this.q.startAt(cursor));
+    return new SplitQuery(this.s, this.q.startAt(cursor));
   }
   endBefore(doc: CursorDocument): QueryRef {
-    return new SplitQuery(this.q.endBefore(doc));
+    return new SplitQuery(this.s, this.q.endBefore(doc));
   }
   endAt(doc: CursorDocument): QueryRef {
-    return new SplitQuery(this.q.endAt(doc));
+    return new SplitQuery(this.s, this.q.endAt(doc));
   }
-  get(): Promise<QuerySnap> {
-    return this.q.get();
+  async get(): Promise<QuerySnap> {
+    return withRefs(await this.q.get(), (p) => this.s.doc(p));
   }
   aggregate<T extends Record<string, AggregateField>>(spec: T): Promise<{ data: AggregateSnapshot<T>["data"] }> {
     return this.q.aggregate(spec);
@@ -148,20 +161,24 @@ class SplitQuery implements QueryRef {
     return this.q.count();
   }
   onSnapshot(next: (snap: QuerySnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe {
-    return this.q.onSnapshot(next, error, opts);
+    return this.q.onSnapshot((s) => next(withRefs(s, (p) => this.s.doc(p))), error, opts);
   }
 }
 
 class SplitColl extends SplitQuery implements CollRef {
   constructor(
-    private readonly s: Split,
-    private readonly path: string,
+    s: Split,
+    readonly path: string,
     q: CollRef,
   ) {
-    super(q);
+    super(s, q);
   }
   get id(): string {
     return (this.q as CollRef).id;
+  }
+  get parent(): DocRef | null {
+    const p = above(this.path);
+    return p === "" ? null : this.s.doc(p);
   }
   doc(id?: string): DocRef {
     return this.s.doc(`${this.path}/${id ?? newId()}`);
@@ -194,8 +211,8 @@ class SplitBatch implements Batch {
 /** A transaction on the write store: its reads come from there too, so they are checked at commit. */
 class SplitTx implements Tx {
   constructor(private readonly t: Tx) {}
-  get(ref: DocRef): Promise<DocSnap> {
-    return this.t.get(writeRef(ref));
+  async get(ref: DocRef): Promise<DocSnap> {
+    return withRef(await this.t.get(writeRef(ref)), ref);
   }
   create(ref: DocRef, data: Data): this {
     this.t.create(writeRef(ref), data);

@@ -55,6 +55,7 @@ import {
 } from "firebase/firestore";
 import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
+import { above } from "./refs.js";
 import type {
   Batch,
   CollRef,
@@ -233,15 +234,18 @@ const unsupportedVersion = () =>
 
 class Snap implements DocSnap {
   constructor(
-    readonly path: string,
+    readonly ref: DocRef,
     private readonly fields: Data | undefined,
     readonly fromCache = false,
     readonly hasPendingWrites = false,
     /** Firestore's own snapshot, which a query may begin or end at. */
     readonly native?: FsDocSnap,
   ) {}
+  get path(): string {
+    return this.ref.path;
+  }
   get id(): string {
-    return this.path.slice(this.path.lastIndexOf("/") + 1);
+    return this.ref.id;
   }
   get exists(): boolean {
     return this.fields !== undefined;
@@ -280,6 +284,9 @@ class QSnap implements QuerySnap {
   }
   get empty(): boolean {
     return this.docs.length === 0;
+  }
+  forEach(fn: (doc: DocSnap) => void): void {
+    for (const d of this.docs) fn(d);
   }
 }
 
@@ -326,7 +333,7 @@ class Adapter implements DataStore {
   snap(s: FsDocSnap): DocSnap {
     // A server time is the device's until the server has answered, as the web SDK has it.
     const d = s.data({ serverTimestamps: "estimate" });
-    return new Snap(s.ref.path, d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites, s);
+    return new Snap(new FsDoc(this, s.ref), d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites, s);
   }
 
   doc(path: string): DocRef {
@@ -380,6 +387,12 @@ class FsDoc implements DocRef {
   }
   get id(): string {
     return this.ref.id;
+  }
+  get parent(): CollRef {
+    return this.a.collection(this.ref.parent.path);
+  }
+  collection(path: string): CollRef {
+    return this.a.collection(`${this.path}/${trim(path)}`);
   }
   get(): Promise<DocSnap> {
     return wrap(async () => this.a.snap(await getDoc(this.ref)));
@@ -569,7 +582,7 @@ class FsQueryRef implements QueryRef {
 
   private qsnap(s: FsQuerySnap, first: boolean): QuerySnap {
     const docs = s.docs.map((d) => this.a.snap(d));
-    const changes: DocChange[] = s.docChanges().map((c) => ({ type: first ? "added" : c.type, doc: this.a.snap(c.doc) }));
+    const changes: DocChange[] = s.docChanges().map((c) => ({ type: first ? "added" : c.type, doc: this.a.snap(c.doc), oldIndex: c.oldIndex, newIndex: c.newIndex }));
     const { limit } = this.window();
     const next = limit?.kind === "limit" && docs.length === limit.n && docs.length > 0 ? docs[docs.length - 1].path : undefined;
     return new QSnap(docs, changes, next, s.metadata.fromCache);
@@ -607,6 +620,10 @@ class FsQueryRef implements QueryRef {
 class FsColl extends FsQueryRef implements CollRef {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  get parent(): DocRef | null {
+    const p = above(this.path);
+    return p === "" ? null : this.a.doc(p);
   }
   doc(id?: string): DocRef {
     return new FsDoc(this.a, fsDoc(this.a.firestore, `${this.path}/${id ?? newId()}`));

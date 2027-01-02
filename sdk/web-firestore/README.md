@@ -52,6 +52,9 @@ it over Firestore.
 - **A reference in a document** belongs to the store that the document came from.
   To follow it through the seam, take its path:
   `data.store("users").doc(post.author.path)`.
+- **A snapshot's `ref`** is the seam's own reference, and so is what its `parent` and
+  `collection()` give: a write through it goes where the slice's writes go, also while
+  its reads come from the other side.
 - **`serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`**
   come from `@flyerbase/web`, and so does `set(data, { merge: true })`: they do the same on
   both sides. Until the server has answered, a listener has the device's time for a server time.

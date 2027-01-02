@@ -16,6 +16,8 @@ export interface DocSnap {
   readonly version: number;
   readonly fromCache: boolean;
   readonly hasPendingWrites: boolean;
+  /** The document itself, in the store that the snapshot came from; of a seam's, the seam's. */
+  readonly ref: DocRef;
   data(): Data | undefined;
   get(field: string): unknown;
 }
@@ -23,6 +25,10 @@ export interface DocSnap {
 export interface DocChange {
   type: "added" | "modified" | "removed";
   doc: DocSnap;
+  /** Where the document was in the list, once the changes before this one are applied; -1 if it is new. */
+  oldIndex: number;
+  /** Where it goes then, with itself taken out; -1 if it was removed. */
+  newIndex: number;
 }
 
 export interface QuerySnap {
@@ -33,6 +39,7 @@ export interface QuerySnap {
   readonly size: number;
   readonly empty: boolean;
   readonly fromCache: boolean;
+  forEach(fn: (doc: DocSnap) => void): void;
 }
 
 export interface WriteAck {
@@ -47,6 +54,10 @@ export interface ListenOptions {
 export interface DocRef {
   readonly path: string;
   readonly id: string;
+  /** The collection that it is in. */
+  readonly parent: CollRef;
+  /** A collection under the document, such as a post's comments. */
+  collection(path: string): CollRef;
   get(): Promise<DocSnap>;
   create(data: Data): Promise<WriteAck>;
   /** With merge, only the fields that the data has; the document is created if it isn't there. */
@@ -79,6 +90,9 @@ export interface QueryRef {
 
 export interface CollRef extends QueryRef {
   readonly id: string;
+  readonly path: string;
+  /** The document that the collection is under; null at the top. */
+  readonly parent: DocRef | null;
   doc(id?: string): DocRef;
 }
 

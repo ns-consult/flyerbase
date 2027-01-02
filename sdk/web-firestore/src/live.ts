@@ -1,10 +1,11 @@
 // liveSeam: a seam for pages that live longer than a switch. Its references
 // and listeners follow the flags, a transaction stays on one side, and the
 // writes that have no answer yet can be listed (README.md, "Long-lived pages").
-import { FlyerbaseError, newId } from "@flyerbase/web";
+import { FlyerbaseError, newId, placed } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, CursorDocument, FilterShape } from "@flyerbase/web";
 import { route as routeOf, type Route, type SeamOptions, type Side } from "./seam.js";
 import { isDocRef } from "./firestore.js";
+import { above, like, withRef, withRefs } from "./refs.js";
 import type { Batch, CollRef, Data, DataStore, DocChange, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, SetOptions, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 /** A write that has no answer yet. */
@@ -267,8 +268,14 @@ class LiveDoc implements DocRef {
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
   }
+  get parent(): CollRef {
+    return this.store.collection(above(this.path));
+  }
+  collection(path: string): CollRef {
+    return this.store.collection(`${this.path}/${trim(path)}`);
+  }
   async get(): Promise<DocSnap> {
-    return this.store.reads().doc(this.path).get();
+    return withRef(await this.store.reads().doc(this.path).get(), this);
   }
   private async write(send: (r: DocRef) => Promise<WriteAck>): Promise<WriteAck> {
     const { live, slice } = this.store;
@@ -289,7 +296,7 @@ class LiveDoc implements DocRef {
     return this.write((r) => r.delete(opts));
   }
   onSnapshot(next: (snap: DocSnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe {
-    return this.store.listen<DocSnap>((s, n, e) => s.doc(this.path).onSnapshot(n, e, opts), next, error, (_, snap) => snap);
+    return this.store.listen<DocSnap>((s, n, e) => s.doc(this.path).onSnapshot(n, e, opts), (s) => next(withRef(s, this)), error, (_, snap) => snap);
   }
 }
 
@@ -328,7 +335,7 @@ class LiveQuery implements QueryRef {
     return this.with((q) => q.endAt(doc));
   }
   async get(): Promise<QuerySnap> {
-    return this.on(this.store.reads()).get();
+    return withRefs(await this.on(this.store.reads()).get(), (p) => this.store.doc(p));
   }
   async aggregate<T extends Record<string, AggregateField>>(spec: T): Promise<{ data: AggregateSnapshot<T>["data"] }> {
     return this.on(this.store.reads()).aggregate(spec);
@@ -337,20 +344,24 @@ class LiveQuery implements QueryRef {
     return this.on(this.store.reads()).count();
   }
   onSnapshot(next: (snap: QuerySnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe {
-    return this.store.listen<QuerySnap>((s, n, e) => this.on(s).onSnapshot(n, e, opts), next, error, since);
+    return this.store.listen<QuerySnap>((s, n, e) => this.on(s).onSnapshot(n, e, opts), (s) => next(withRefs(s, (p) => this.store.doc(p))), error, since);
   }
 }
 
 class LiveColl extends LiveQuery implements CollRef {
   constructor(
     store: LiveStore,
-    private readonly path: string,
+    readonly path: string,
     on: (s: DataStore) => CollRef,
   ) {
     super(store, on);
   }
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  get parent(): DocRef | null {
+    const p = above(this.path);
+    return p === "" ? null : this.store.doc(p);
   }
   doc(id?: string): DocRef {
     return this.store.doc(`${this.path}/${id ?? newId()}`);
@@ -364,14 +375,13 @@ class LiveColl extends LiveQuery implements CollRef {
 function since(last: QuerySnap, snap: QuerySnap): QuerySnap {
   const before = new Map(last.docs.map((d) => [d.path, d]));
   const now = new Set(snap.docs.map((d) => d.path));
-  const changes: DocChange[] = last.docs.filter((d) => !now.has(d.path)).map((doc) => ({ type: "removed", doc }));
+  const changes: Omit<DocChange, "oldIndex" | "newIndex">[] = last.docs.filter((d) => !now.has(d.path)).map((doc) => ({ type: "removed", doc }));
   for (const doc of snap.docs) {
     const old = before.get(doc.path);
     if (!old) changes.push({ type: "added", doc });
     else if (stable(old.data()) !== stable(doc.data())) changes.push({ type: "modified", doc });
   }
-  const { docs, nextCursor, size, empty, fromCache } = snap;
-  return { docs, changes, nextCursor, size, empty, fromCache };
+  return like(snap, { changes: placed(changes, last.docs, snap.docs) });
 }
 
 /** JSON with sorted keys, and references by their path. */
@@ -443,7 +453,7 @@ class LiveTx implements Tx {
     return this.on.doc(r.path);
   }
   async get(ref: DocRef): Promise<DocSnap> {
-    return this.t.get(this.ref(ref, false));
+    return withRef(await this.t.get(this.ref(ref, false)), ref);
   }
   create(ref: DocRef, data: Data): this {
     this.t.create(this.ref(ref, true), data);

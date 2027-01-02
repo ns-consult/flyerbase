@@ -54,6 +54,7 @@ const stop = db
 | `fieldPath(...segments)` | A field path for names that are not identifiers: `fieldPath("address", "zip code")` is ``address.`zip code` ``. |
 | `collectionGroup(id)` | A query over every collection named `id` at any depth (`collectionGroup` in `POST /v1/query`). |
 | `collection(c).search(text, {limit, minVersion})` | `POST /v1/search`: the documents closest in meaning, as `{hits: [{doc, distance}], model}`; needs a [vector index](../../docs/agents.md#semantic-memory) of the collection. |
+| `snap.ref`, `ref.parent`, `ref.collection("comments")`, `collection.parent` | No call: from a snapshot to its document, and from there up and down. `snap.docs.forEach((d) => batch.delete(d.ref))` works as with Firebase. |
 | `batch().commit()` | `POST /v1/batch`: all writes or none. |
 | `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409, when `fn` fails with the conflict of `tx.check()`, or when a retry's read has not caught up (5 attempts). |
 | `new Transaction(db)` then `tx.check()` | A transaction that only reads: `POST /v1/transactions/commit` with no writes, 409 if a read document has moved since. Reads alone may lag the latest writes; `check` confirms them against the log. |
@@ -63,7 +64,8 @@ Listeners reconnect on their own with the last event id, so a dropped
 connection costs no new snapshot when nothing changed. A query listener
 receives the gateway's limit window, or without a `limit` every match (up to 10,000,
 unless the gateway is configured otherwise): each callback has the ordered `docs` and
-the `changes` since the one before. A listener that the gateway refuses (403, 400)
+the `changes` since the one before. A change has the document's place in the list,
+`oldIndex` and `newIndex`, as in Firestore: apply the changes one by one. A listener that the gateway refuses (403, 400)
 reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
