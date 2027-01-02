@@ -45,7 +45,8 @@ func typeSegs(k string) ([]string, error) {
 // touch (a path, anything under it, or a value it sits in) and takes the
 // write's entries for what it does touch; an entry outside the mask is a
 // bad request. A server timestamp types its field; other transforms keep
-// a double's entry and drop the rest at or under their field.
+// a double's entry and drop the rest at or under their field: what is in an
+// array afterwards is for applyTypedTransforms to say.
 func nextTypes(kind string, old, given map[string]string, mask []string, ts []Transform) (map[string]string, error) {
 	var out map[string]string
 	switch kind {
@@ -116,16 +117,15 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 	return out, nil
 }
 
-// typeBefore is a field's type in a write's document before its transforms:
-// the write's own, or the stored one for a field a masked write leaves
-// alone. An entry the write gives for a field it only transforms is about
+// typesBefore is the type map that describes a field in a write's document
+// before its transforms: the write's own, or the stored one for a field a
+// masked write leaves alone. An entry the write gives for a field it only transforms is about
 // the result, so it doesn't count.
-func typeBefore(segs []string, masked bool, old, given map[string]string, mask []string) string {
-	k := query.FormatTypePath(segs)
+func typesBefore(segs []string, masked bool, old, given map[string]string, mask []string) map[string]string {
 	if masked && !slices.ContainsFunc(mask, func(m string) bool { return pathsMeet(segs, fieldSegs(m)) }) {
-		return old[k]
+		return old
 	}
-	return given[k]
+	return given
 }
 
 // checkTypes reports an entry that names a missing value or one of the
