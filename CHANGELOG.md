@@ -164,7 +164,7 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   `collection()`, collections have `parent`, and a listener's changes have `oldIndex` and `newIndex`,
   as Firebase's have.
 - `@flyerbase/web` has `serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`
-  and `set` with `merge`, and `@flyerbase/web-firestore` takes them on both sides
+  and `set` with `merge` or `mergeFields`, and `@flyerbase/web-firestore` takes them on both sides
   ([how they work](sdk/web/README.md#counters-lists-server-times-and-merges))
 - The Go SDK reads and writes times, bytes, places and references as such, also in filters. A server that
   read a document and wrote it back turned them into plain texts for every other SDK. In `Snapshot.Data` a

@@ -256,6 +256,13 @@ describe("values other than plain JSON are the same from either store", { skip }
       ["merge with nothing", (_, r) => r.set({}, { merge: true })],
       ["merge of field values", (_, r) => r.set({ n: increment(2), m: { n: increment(0.5), old: deleteField(), t: serverTimestamp() }, tags: arrayUnion("a", "z", new GeoPoint(1, 2)) }, { merge: true })],
       ["merge that only counts in a map", (_, r) => r.set({ m: { n: increment(1) } }, { merge: true })],
+      ["named fields", (_, r) => r.set({ n: 7, m: { n: 3, z: 1 }, tags: ["no"], "odd.name": 2 }, { mergeFields: ["n", "m.n", "`odd.name`"] })],
+      ["a named map, and a field in it", (_, r) => r.set({ m: { n: 3, deep: { at } }, n: 0 }, { mergeFields: ["m", "m.n", "m"] })],
+      ["named field values", (_, r) => r.set({ n: increment(2), m: { t: serverTimestamp(), old: deleteField(), n: increment(1) } }, { mergeFields: ["m.t", "m.old"] })],
+      ["a named map that counts", (_, r) => r.set({ m: { n: increment(4), at } }, { mergeFields: ["m"] })],
+      ["no named field", (_, r) => r.set({ n: 9 }, { mergeFields: [] })],
+      ["batch with named fields", (db, r) => db.batch().set(r, { n: 5, at: 1 }, { mergeFields: ["n"] }).commit()],
+      ["transaction with named fields", (db, r) => db.runTransaction(async (tx) => { await tx.get(r); tx.set(r, { n: 5, at: 1 }, { mergeFields: ["n"] }); })],
       ["set", (_, r) => r.set({ n: increment(2), m: { t: serverTimestamp() }, tags: arrayUnion(at, { at }) })],
       ["update", (_, r) => r.update({ n: increment(-3), "m.n": increment(1), "m.old": deleteField(), "`odd.name`": increment(1), tags: arrayRemove(at, "q"), "m.list": arrayUnion(1, 1, 2) }), true],
       ["update that replaces a map", (_, r) => r.update({ m: { n: increment(5), x: 1 } }), true],
@@ -284,6 +291,14 @@ describe("values other than plain JSON are the same from either store", { skip }
         assert.ok(got[1], what);
         assert.deepEqual(got[0], got[1], `${what}, ${there ? "on a document" : "on none"}`);
       }
+    }
+  });
+
+  test("mergeFields that names what the data doesn't have is refused", async () => {
+    for (const [name, db] of stores) {
+      const r = db.doc("table/named");
+      for (const f of ["x", "n.x", "m.x"]) await assert.rejects(async () => r.set({ n: 1, m: {} }, { mergeFields: [f] }), /mergeFields names .*doesn't have/, `${name}: ${f}`);
+      await assert.rejects(async () => r.set({ m: { n: increment(1) } }, { mergeFields: ["m.n"] }), /mergeFields names m.n, an increment/, name);
     }
   });
 

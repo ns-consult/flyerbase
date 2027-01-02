@@ -25,7 +25,7 @@ export {
   type UploadData,
   type UploadOptions,
 } from "./storage.js";
-import { takeFieldValues, transformed, wireTransform, withResults, type Transform } from "./field-values.js";
+import { FieldValue, takeFieldValues, transformed, wireTransform, withResults, type Transform } from "./field-values.js";
 export { arrayRemove, arrayUnion, deleteField, increment, serverTimestamp, FieldValue, type Transform } from "./field-values.js";
 import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
 
@@ -200,6 +200,12 @@ export interface SetOptions extends WriteOptions {
    * others; creates the document if it isn't there.
    */
   merge?: boolean;
+  /**
+   * Write only these fields of the data (dotted paths allowed), each of them
+   * whole, and keep the others; creates the document if it isn't there. The
+   * data must have every one of them, and what else it has is left out.
+   */
+  mergeFields?: readonly string[];
 }
 
 export class DocumentSnapshot {
@@ -454,7 +460,35 @@ function encodeWrite<O extends "create" | "set" | "update" | "merge">(op: O, dat
 /** A document's fields in the Data API's form, with their types. */
 const encoded = (data: Data | undefined): { data?: Data; types?: TypeMap } => (data ? encodeData(data, isRef) : {});
 
-const setOp = (opts: SetOptions) => (opts.merge ? "merge" : "set");
+/** A set's data in the Data API's form. With mergeFields it is an update's that may also create the document. */
+function encodeSet(data: Data, { merge, mergeFields }: SetOptions) {
+  if (!mergeFields) return encodeWrite(merge ? "merge" : "set", data);
+  return { ...encodeWrite("update", named(data, mergeFields)), op: "merge" as const };
+}
+
+/** @internal The named fields of the data, by their paths. */
+export function named(data: Data, fields: readonly string[]): Data {
+  const paths = [...new Set(fields)].map((f) => parseFieldPath(f));
+  const out: Data = {};
+  for (const p of paths) {
+    let cur: unknown = data;
+    for (const s of p) {
+      if (cur === null || typeof cur !== "object" || Array.isArray(cur) || !Object.hasOwn(cur, s)) {
+        throw new FlyerbaseError(400, `mergeFields names ${formatFieldPath(p)}, which the data doesn't have`);
+      }
+      cur = (cur as Data)[s];
+    }
+    // Firebase's web SDK takes the field away first, and counts from nothing. Neither that nor the
+    // right sum would be the same on both sides of a seam.
+    const op = cur instanceof FieldValue ? cur.op : undefined;
+    if (op === "increment" || op === "arrayUnion" || op === "arrayRemove") {
+      throw new FlyerbaseError(400, `mergeFields names ${formatFieldPath(p)}, an ${op}(): use update(), or set() with merge`);
+    }
+    // A map that is named is written whole, with all that is named in it.
+    if (!paths.some((q) => q.length < p.length && q.every((s, i) => s === p[i]))) out[formatFieldPath(p)] = cur;
+  }
+  return out;
+}
 
 /** The write as /v1/batch takes it. */
 function wireWrite(w: PendingWrite & { ifVersion?: number | "previous" }): BatchWriteJSON {
@@ -1064,7 +1098,7 @@ export class DocumentReference {
 
   /** Writes the whole document, creating it if needed; with merge, only the fields that the data has. */
   set(data: Data, opts: SetOptions = {}): Promise<WriteResult> {
-    return this.db.write({ path: this.path, ...encodeWrite(setOp(opts), data), ifVersion: opts.ifVersion });
+    return this.db.write({ path: this.path, ...encodeSet(data, opts), ifVersion: opts.ifVersion });
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
@@ -1550,7 +1584,7 @@ export class WriteBatch {
     return this;
   }
   set(ref: DocumentReference, data: Data, opts: SetOptions = {}): this {
-    this.writes.push(wireWrite({ path: ref.path, ...encodeWrite(setOp(opts), data), ifVersion: opts.ifVersion }));
+    this.writes.push(wireWrite({ path: ref.path, ...encodeSet(data, opts), ifVersion: opts.ifVersion }));
     return this;
   }
   update(ref: DocumentReference, fields: Data, opts: WriteOptions = {}): this {

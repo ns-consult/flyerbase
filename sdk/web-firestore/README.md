@@ -56,8 +56,10 @@ it over Firestore.
   `collection()` give: a write through it goes where the slice's writes go, also while
   its reads come from the other side.
 - **`serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`**
-  come from `@flyerbase/web`, and so does `set(data, { merge: true })`: they do the same on
-  both sides. Until the server has answered, a listener has the device's time for a server time.
+  come from `@flyerbase/web`, and so does `set(data, { merge: true })`
+  or `{ mergeFields: [...] }`: they do the same on both sides. An `increment()` or a list
+  function at a field that `mergeFields` names is refused, because Firebase's SDK empties the
+  field first. Until the server has answered, a listener has the device's time for a server time.
 - **Errors** are `FlyerbaseError`s with the matching status, so `e.conflict`
   (409: already exists, aborted) and `e.status === 404` work on both sides.
 - **Versions.** The web SDK has no update time, so a Firestore snapshot's
