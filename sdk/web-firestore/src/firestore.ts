@@ -16,10 +16,13 @@ import {
   GeoPoint as FsGeoPoint,
   Timestamp as FsTimestamp,
   VectorValue,
+  arrayRemove,
+  arrayUnion,
   collection as fsCollection,
   collectionGroup as fsCollectionGroup,
   deleteDoc,
   deleteField,
+  increment,
   doc as fsDoc,
   getDoc,
   getDocs,
@@ -47,7 +50,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { Bytes, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
+import { Bytes, FieldValue, FlyerbaseError, GeoPoint, Timestamp, newId, parseFieldPath, transactionLimits } from "@flyerbase/web";
 import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import type {
   Batch,
@@ -59,7 +62,7 @@ import type {
   DocSnap,
   ListenOptions,
   QueryRef,
-  QuerySnap,
+  QuerySnap, SetOptions,
   Tx,
   Unsubscribe,
   WhereOp,
@@ -156,12 +159,19 @@ export function isDocRef(v: unknown): v is DocRef {
 }
 
 /**
- * toFirestore is the way back: the web SDK's values, and references of any
- * store, as Firestore's. Firebase's own values, serverTimestamp() and the like
+ * toFirestore is the way back: the web SDK's values, references of any store,
+ * and increment() and the like, as Firestore's. Firebase's own values, serverTimestamp() and the like
  * stay as they are.
  */
 export function toFirestore(v: unknown, firestore: Firestore): unknown {
   if (v === null || typeof v !== "object") return v;
+  if (v instanceof FieldValue) {
+    if (v.op === "serverTimestamp") return serverTimestamp();
+    if (v.op === "deleteField") return deleteField();
+    if (v.op === "increment") return increment(v.operand as number);
+    const list = toFirestore(v.operand, firestore) as unknown[];
+    return v.op === "arrayUnion" ? arrayUnion(...list) : arrayRemove(...list);
+  }
   if (v instanceof Timestamp) return new FsTimestamp(v.seconds, v.nanoseconds);
   if (v instanceof GeoPoint) return new FsGeoPoint(v.latitude, v.longitude);
   if (v instanceof Bytes) return FsBytes.fromUint8Array(v.toUint8Array());
@@ -268,11 +278,23 @@ class QSnap implements QuerySnap {
   }
 }
 
-/** The Firestore update for Flyerbase fields: an undefined value removes the field. */
-function updateFields(fields: Data): DocumentData {
-  const out: DocumentData = {};
-  for (const [k, v] of Object.entries(fields)) out[k] = v === undefined ? deleteField() : v;
-  return out;
+/** The data of a merge for Firestore: an undefined value removes the field, in maps too. */
+function mergeFields(data: DocumentData): DocumentData {
+  const plain = (v: unknown): v is DocumentData => v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
+  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : plain(v) ? mergeFields(v) : v]));
+}
+
+/**
+ * The Firestore update for Flyerbase fields: an undefined value removes the
+ * field, and a name in backticks is one segment of its path, dots and all.
+ */
+function updateFields(fields: Data): [FsFieldPath, unknown, ...unknown[]] | [DocumentData] {
+  const all = Object.entries(fields).map(([k, v]): [FsFieldPath, unknown] => [
+    k.includes("`") ? new FsFieldPath(...parseFieldPath(k)) : new FsFieldPath(...k.split(".")),
+    v === undefined ? deleteField() : v,
+  ]);
+  const [first, ...more] = all;
+  return first ? [...first, ...more.flat()] : [{}];
 }
 
 class Adapter implements DataStore {
@@ -297,7 +319,8 @@ class Adapter implements DataStore {
   }
 
   snap(s: FsDocSnap): DocSnap {
-    const d = s.data();
+    // A server time is the device's until the server has answered, as the web SDK has it.
+    const d = s.data({ serverTimestamps: "estimate" });
     return new Snap(s.ref.path, d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites);
   }
 
@@ -365,18 +388,20 @@ class FsDoc implements DocRef {
       }),
     );
   }
-  set(data: Data, opts: WriteOptions = {}): Promise<WriteAck> {
+  set(data: Data, opts: SetOptions = {}): Promise<WriteAck> {
     if (opts.ifVersion === 0) return this.create(data);
     if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
     return wrap(async () => {
-      await setDoc(this.ref, this.a.to(this.path, data));
+      if (opts.merge) await setDoc(this.ref, mergeFields(this.a.to(this.path, data)), { merge: true });
+      else await setDoc(this.ref, this.a.to(this.path, data));
       return { path: this.path, version: 1 };
     });
   }
   update(fields: Data, opts: WriteOptions = {}): Promise<WriteAck> {
     if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
     return wrap(async () => {
-      await updateDoc(this.ref, updateFields(this.a.to(this.path, fields)));
+      const [field, ...rest] = updateFields(this.a.to(this.path, fields));
+      await (field instanceof FsFieldPath ? updateDoc(this.ref, field, rest[0], ...rest.slice(1)) : updateDoc(this.ref, field));
       return { path: this.path, version: 1 };
     });
   }
@@ -560,7 +585,7 @@ class FsColl extends FsQueryRef implements CollRef {
 }
 
 type Op =
-  | { kind: "create" | "set"; ref: FsDocRef; data: Data }
+  | { kind: "create" | "set" | "merge"; ref: FsDocRef; data: Data }
   | { kind: "update"; ref: FsDocRef; data: Data }
   | { kind: "delete"; ref: FsDocRef };
 
@@ -579,9 +604,9 @@ class FsBatch implements Batch {
     this.ops.push({ kind: "create", ref: refOf(this.a, ref), data });
     return this;
   }
-  set(ref: DocRef, data: Data, opts: WriteOptions = {}): this {
+  set(ref: DocRef, data: Data, opts: SetOptions = {}): this {
     checkVersion("set", opts);
-    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : "set", ref: refOf(this.a, ref), data });
+    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : opts.merge ? "merge" : "set", ref: refOf(this.a, ref), data });
     return this;
   }
   update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
@@ -621,13 +646,20 @@ class FsBatch implements Batch {
 
 interface Writer {
   set(ref: FsDocRef, data: DocumentData): unknown;
+  set(ref: FsDocRef, data: DocumentData, opts: { merge: true }): unknown;
   update(ref: FsDocRef, data: DocumentData): unknown;
+  update(ref: FsDocRef, field: FsFieldPath, value: unknown, ...more: unknown[]): unknown;
   delete(ref: FsDocRef): unknown;
 }
 
 function apply(a: Adapter, w: Writer, o: Op): void {
   if (o.kind === "delete") w.delete(o.ref);
-  else if (o.kind === "update") w.update(o.ref, updateFields(a.to(o.ref.path, o.data)));
+  else if (o.kind === "update") {
+    const [field, ...rest] = updateFields(a.to(o.ref.path, o.data));
+    if (field instanceof FsFieldPath) w.update(o.ref, field, rest[0], ...rest.slice(1));
+    else w.update(o.ref, field);
+  }
+  else if (o.kind === "merge") w.set(o.ref, mergeFields(a.to(o.ref.path, o.data)), { merge: true });
   else w.set(o.ref, a.to(o.ref.path, o.data));
 }
 
@@ -658,11 +690,11 @@ class FsTxn implements Tx {
     this.written.push({ path: r.path, deleted: false });
     return this;
   }
-  set(ref: DocRef, data: Data, opts: WriteOptions = {}): this {
+  set(ref: DocRef, data: Data, opts: SetOptions = {}): this {
     checkVersion("set", opts);
     const r = refOf(this.a, ref);
     if (opts.ifVersion === 0) this.mustNotExist(r);
-    apply(this.a, this.t, { kind: "set", ref: r, data });
+    apply(this.a, this.t, { kind: opts.merge ? "merge" : "set", ref: r, data });
     this.written.push({ path: r.path, deleted: false });
     return this;
   }

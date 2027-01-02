@@ -67,6 +67,28 @@ Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
 `throttled` is true for 429, too many requests from this user or address, and
 `retryAfter` is how many seconds to wait, if the server said.
 
+### Counters, lists, server times and merges
+
+```ts
+import { arrayUnion, deleteField, increment, serverTimestamp } from "@flyerbase/web";
+
+await post.update({ "stats.views": increment(1), tags: arrayUnion("new"), editedAt: serverTimestamp(), draft: deleteField() });
+await settings.set({ theme: { dark: true }, savedAt: serverTimestamp() }, { merge: true });
+```
+
+`serverTimestamp()`, `increment(n)`, `arrayUnion(...)` and `arrayRemove(...)` stand for a
+value in any map of a `create`, `set` or `update`, in batches and transactions too, and
+take effect on the document as it is at the commit, so clients that count at once all
+count. `deleteField()` removes a field in an update or a merge. `set` with `merge` writes
+only the fields that the data has, in its maps too, and creates the document if it isn't there.
+They aren't allowed in a list or a filter.
+
+This client's listeners show such a write at once. A server time is the device's until
+the server has answered, where Firestore's default is `null`. A write queued with `offlineWrites` that only
+counts, changes lists or sets times goes through whatever others wrote meanwhile; any
+other one is refused if the document has changed. Firebase's own `serverTimestamp()`
+and `deleteField()` work too; its `increment()` and list functions are an error that names the one to take.
+
 ### Value types
 
 `Timestamp`, `Bytes`, `GeoPoint`, a `Date` and a `DocumentReference` may be
@@ -77,8 +99,7 @@ that holds one goes to `POST /v1/batch` as a batch of one. `data()` and
 `get()` return them as `Timestamp`, `Bytes`, `GeoPoint` and
 `DocumentReference`; a `Date` comes back as a `Timestamp`, as in Firestore.
 Timestamps keep microseconds. Firebase's own classes are taken for these, for an
-app that moves over piece by piece; its `serverTimestamp()` and the like are an
-error. The cache and listeners keep the type map, so
+app that moves over piece by piece. The cache and listeners keep the type map, so
 offline reads and local writes return the same classes.
 
 ### Large whole numbers

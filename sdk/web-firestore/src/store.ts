@@ -1,9 +1,9 @@
 // The data surface an app's seam module codes against. @flyerbase/web's
 // Flyerbase client satisfies it as is, and firestoreAdapter provides it over
 // firebase/firestore, so call sites stay the same while a slice moves.
-import type { AggregateField, AggregateSnapshot, Data, FilterShape, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Data, FilterShape, SetOptions, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
 
-export type { Data, Unsubscribe, WhereOp, WriteOptions };
+export type { Data, SetOptions, Unsubscribe, WhereOp, WriteOptions };
 
 export interface DocSnap {
   readonly path: string;
@@ -49,7 +49,8 @@ export interface DocRef {
   readonly id: string;
   get(): Promise<DocSnap>;
   create(data: Data): Promise<WriteAck>;
-  set(data: Data, opts?: WriteOptions): Promise<WriteAck>;
+  /** With merge, only the fields that the data has; the document is created if it isn't there. */
+  set(data: Data, opts?: SetOptions): Promise<WriteAck>;
   update(fields: Data, opts?: WriteOptions): Promise<WriteAck>;
   delete(opts?: WriteOptions): Promise<WriteAck>;
   onSnapshot(next: (snap: DocSnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe;
@@ -77,7 +78,7 @@ export interface CollRef extends QueryRef {
 
 export interface Batch {
   create(ref: DocRef, data: Data): this;
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this;
+  set(ref: DocRef, data: Data, opts?: SetOptions): this;
   update(ref: DocRef, fields: Data, opts?: WriteOptions): this;
   delete(ref: DocRef, opts?: WriteOptions): this;
   commit(): Promise<unknown>;
@@ -86,7 +87,7 @@ export interface Batch {
 export interface Tx {
   get(ref: DocRef): Promise<DocSnap>;
   create(ref: DocRef, data: Data): this;
-  set(ref: DocRef, data: Data, opts?: WriteOptions): this;
+  set(ref: DocRef, data: Data, opts?: SetOptions): this;
   update(ref: DocRef, fields: Data, opts?: WriteOptions): this;
   delete(ref: DocRef, opts?: WriteOptions): this;
 }

@@ -52,9 +52,9 @@ it over Firestore.
 - **A reference in a document** belongs to the store that the document came from.
   To follow it through the seam, take its path:
   `data.store("users").doc(post.author.path)`.
-- **`serverTimestamp()`, `increment()` and the like** are Firebase's: the
-  adapter takes them, and a write to Flyerbase with one is an error. Write
-  `Timestamp.now()`, or count in a transaction, before a slice's writes flip.
+- **`serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`**
+  come from `@flyerbase/web`, and so does `set(data, { merge: true })`: they do the same on
+  both sides. Until the server has answered, a listener has the device's time for a server time.
 - **Errors** are `FlyerbaseError`s with the matching status, so `e.conflict`
   (409: already exists, aborted) and `e.status === 404` work on both sides.
 - **Versions.** The web SDK has no update time, so a Firestore snapshot's

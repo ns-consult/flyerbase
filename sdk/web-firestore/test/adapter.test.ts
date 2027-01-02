@@ -11,14 +11,16 @@ import {
   doc as fsDoc,
   getDoc,
   getFirestore,
-  serverTimestamp,
+  deleteField as fsDeleteField,
+  increment as fsIncrement,
+  serverTimestamp as fsServerTimestamp,
   setDoc,
   terminate,
   vector,
   type Firestore,
 } from "firebase/firestore";
-import { Bytes, Flyerbase, FlyerbaseError, GeoPoint, Timestamp } from "@flyerbase/web";
-import { firestoreAdapter, isDocRef, seam, type Data, type DataStore, type DocSnap, type QuerySnap } from "../src/index.js";
+import { Bytes, Flyerbase, FlyerbaseError, GeoPoint, Timestamp, arrayRemove, arrayUnion, deleteField, increment, serverTimestamp } from "@flyerbase/web";
+import { firestoreAdapter, isDocRef, seam, type Data, type DataStore, type DocRef, type DocSnap, type QuerySnap } from "../src/index.js";
 import { eventually, firestoreHost, pg, startEmulator, token, type Emulator } from "./emulators.js";
 
 const skip = !pg ? "set FLYERBASE_TEST_PG" : !firestoreHost ? "set FIRESTORE_EMULATOR_HOST" : false;
@@ -245,6 +247,52 @@ describe("values other than plain JSON are the same from either store", { skip }
     });
   }
 
+  test("merges, counters, lists and server times leave the same document", async () => {
+    // Each write on a document that has these fields, and on one that isn't there.
+    const before = { n: 1, tags: ["a", at], at, m: { keep: 1, n: 2, old: "x" }, "odd.name": 1 };
+    const writes: [string, (db: DataStore, ref: DocRef) => Promise<unknown>, boolean?][] = [
+      ["merge", (_, r) => r.set({ m: { new: at, deep: { er: 1 } }, tags: ["b"] }, { merge: true })],
+      ["merge with an empty map", (_, r) => r.set({ m: {} }, { merge: true })],
+      ["merge with nothing", (_, r) => r.set({}, { merge: true })],
+      ["merge of field values", (_, r) => r.set({ n: increment(2), m: { n: increment(0.5), old: deleteField(), t: serverTimestamp() }, tags: arrayUnion("a", "z", new GeoPoint(1, 2)) }, { merge: true })],
+      ["merge that only counts in a map", (_, r) => r.set({ m: { n: increment(1) } }, { merge: true })],
+      ["set", (_, r) => r.set({ n: increment(2), m: { t: serverTimestamp() }, tags: arrayUnion(at, { at }) })],
+      ["update", (_, r) => r.update({ n: increment(-3), "m.n": increment(1), "m.old": deleteField(), "`odd.name`": increment(1), tags: arrayRemove(at, "q"), "m.list": arrayUnion(1, 1, 2) }), true],
+      ["update that replaces a map", (_, r) => r.update({ m: { n: increment(5), x: 1 } }), true],
+      ["increment of a text", (_, r) => r.update({ "m.old": increment(2), at: arrayUnion("x") }), true],
+      ["batch with an update", (db, r) => db.batch().update(r, { "m.keep": increment(1), "`odd.name`": undefined }).commit(), true],
+      ["batch", (db, r) => db.batch().set(r, { n: increment(1), m: { at: serverTimestamp() } }, { merge: true }).commit()],
+      ["transaction", (db, r) => db.runTransaction(async (tx) => { await tx.get(r); tx.set(r, { tags: arrayUnion({ at, by: db.doc("table/u1") }) }, { merge: true }); })],
+    ];
+    /** Server times as how far they are from now, references as paths. */
+    const plain = (v: unknown): unknown =>
+      v instanceof Timestamp ? (Math.abs(v.toMillis() - Date.now()) < 60_000 ? "now" : `time ${v.toMillis()}`)
+        : v instanceof GeoPoint ? `place ${v.latitude} ${v.longitude}`
+          : isDocRef(v) ? `ref ${v.path}`
+            : Array.isArray(v) ? v.map(plain)
+              : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v;
+    for (const [i, [what, write, needsDoc]] of writes.entries()) {
+      for (const there of needsDoc ? [true] : [true, false]) {
+        const got: unknown[] = [];
+        for (const [, db] of stores) {
+          const ref = db.doc(`table/fv${i}${there}`);
+          if (there) await ref.set(before);
+          await write(db, ref);
+          // A transaction reads the newest state in both.
+          got.push(plain(await db.runTransaction(async (tx) => (await tx.get(ref)).data())));
+        }
+        assert.ok(got[1], what);
+        assert.deepEqual(got[0], got[1], `${what}, ${there ? "on a document" : "on none"}`);
+      }
+    }
+  });
+
+  test("Firebase's own increment() and the like in a write to Flyerbase say which to take", async () => {
+    const [[, flyerbase]] = stores;
+    await assert.rejects(async () => flyerbase.doc("table/fs").update({ n: fsIncrement(1) }), /take increment\(\) of @flyerbase\/web/);
+    for (const [, db] of stores) await assert.rejects(async () => db.doc("table/fs").set({ n: { m: deleteField() } }), /deleteField/);
+  });
+
   test("what data() gives may be changed", async () => {
     for (const [name, db] of stores) {
       const ref = db.doc("table/change");
@@ -255,12 +303,15 @@ describe("values other than plain JSON are the same from either store", { skip }
     }
   });
 
-  test("Firestore takes serverTimestamp(), Flyerbase refuses it and says why", async () => {
-    const data = { m: { at: serverTimestamp() } };
-    const [[, flyerbase], [, firestore]] = stores;
-    await firestore.doc("table/now").set(data);
-    assert.ok(((await firestore.doc("table/now").get()).get("m.at") as Timestamp).toMillis() > 1.7e12);
-    await assert.rejects(async () => flyerbase.doc("table/now").set(data), /serverTimestamp\(\) of Firebase can't be written/);
+  test("Firebase's serverTimestamp() and deleteField() go to either", async () => {
+    for (const [name, db] of stores) {
+      const ref = db.doc("table/now");
+      await ref.set({ m: { at: fsServerTimestamp(), x: 1 } });
+      await ref.update({ "m.x": fsDeleteField() });
+      const d = await eventually(() => ref.get(), (s) => s.exists && s.get("m.x") === undefined);
+      assert.deepEqual(Object.keys(d.get("m") as object), ["at"], name);
+      assert.ok(Math.abs((d.get("m.at") as Timestamp).toMillis() - Date.now()) < 60_000, name);
+    }
   });
 
   test("fromFirestore and toFirestore can map differently", async () => {

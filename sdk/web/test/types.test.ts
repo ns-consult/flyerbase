@@ -42,7 +42,7 @@ describe("value types", () => {
     const { data, types } = encodeData({ at: new FsTimestamp(), g: new FsGeoPoint(), b: [new FsBytes()], v: new FsVector() }, isRef);
     assert.deepEqual(types, { at: "timestamp", g: "geopoint", "b.0": "bytes" });
     assert.deepEqual(data, { at: "1970-01-01T00:00:05.000001Z", g: { latitude: 1, longitude: 2 }, b: ["AQI="], v: { __type__: "__vector__", value: [1, 2.5] } });
-    assert.throws(() => encodeData({ m: { at: new FsSentinel("serverTimestamp") } }, isRef), /serverTimestamp\(\) of Firebase can't be written to Flyerbase/);
+    assert.throws(() => encodeData({ m: { at: new FsSentinel("serverTimestamp") } }, isRef), /serverTimestamp\(\) can't be in a list or a filter/);
     // Data that only looks like one stays data.
     const plain = { t: { seconds: 5, nanoseconds: 0 }, g: { latitude: 1, longitude: 2 }, s: { _methodName: "x" }, r: { path: "a/b", type: "document" } };
     assert.deepEqual(encodeData(plain, isRef), { data: plain, types: {} });
