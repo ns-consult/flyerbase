@@ -24,10 +24,13 @@ sends. Turn it on with `flyerbase-auth -function-revisions`.
 3. For each document the bad revision wrote, starts from the document as it
    was before the bad revision's first write (the event's `old`), applies the
    fixed revision's writes, and compares the result with what the bad
-   revision left (`new` of its last write). A document that differs gets a
+   revision left (`new` of its last write), values and their
+   [types](data-api.md#batches-and-transactions) alike. A document that differs gets a
    correction: a `PUT` of the whole document, or a `DELETE` if the fixed
    revision would not have created it. A document the fixed revision writes
    but the bad one missed gets a correction on top of its last version.
+   An event has types only for the document as it is after it, so for a slice that
+   begins with the bad write the change before it is looked up in the log.
 4. With `-apply`, sends each correction to the Data API with `If-Match` on
    the version the bad revision left, as caused by the bad event
    (`Ce-Causationid`, same correlation). The log stays append-only: the bad
@@ -42,6 +45,9 @@ sends. Turn it on with `flyerbase-auth -function-revisions`.
   conflict.
 - **Causes it cannot replay:** the causing event is not in the slice or the
   given streams, or the fixed revision's dry run failed.
+- **Documents whose types are unknown:** the log no longer has the change before the
+  bad write ([compaction](archive.md#compaction)), the document held texts or places then, and the
+  fixed revision doesn't write it whole. A correction could turn a time into a plain text.
 - **Side effects outside the database.** Events the bad revision caused that
   are not document writes (message sends, tasks) are listed. Calls the
   function made itself (webhooks, mail, payments) are not in the log at all:

@@ -9,12 +9,16 @@
 package repair
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 )
 
@@ -31,6 +35,8 @@ type Write struct {
 	Path       string         `json:"path"`
 	UpdateMask string         `json:"updateMask,omitempty"`
 	Body       map[string]any `json:"body,omitempty"`
+	// Types names the values in Body that are not plain JSON (ADR-0016).
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // DryRunner sends a causing event to the fixed revision as a dry run.
@@ -43,6 +49,8 @@ type Correction struct {
 	// Method is PUT (set the whole document) or DELETE.
 	Method string         `json:"method"`
 	Body   map[string]any `json:"body,omitempty"`
+	// Types names the values in Body that are not plain JSON (ADR-0016).
+	Types map[string]string `json:"types,omitempty"`
 	// IfMatch is the version the correction expects: the bad revision's
 	// last write of the document, or the document's last version in the
 	// slice for a write the bad revision missed.
@@ -102,6 +110,11 @@ type Planner struct {
 	// Causes looks up a causing event that is not in the slice, such as a
 	// storage event that triggered the function. Optional.
 	Causes func(ctx context.Context, id string) (*event.Event, error)
+	// Before looks up the last events of documents before a version, by path:
+	// the slice may begin later, and an event has the types of its document's
+	// values only as they are after it. It leaves out those it doesn't find.
+	// Optional.
+	Before func(ctx context.Context, versions map[string]uint64) (map[string]*event.Event, error)
 }
 
 func (p Planner) bad(e *event.Event) bool {
@@ -127,13 +140,19 @@ func DocPath(e *event.Event) string {
 type docData struct {
 	Old map[string]any `json:"old"`
 	New map[string]any `json:"new"`
+	// Types are those of the values in New.
+	Types map[string]string `json:"types"`
 }
+
+func (d docData) after() state { return state{d.New, d.Types} }
 
 func data(e *event.Event) docData {
 	var d docData
-	_ = json.Unmarshal(e.Data, &d)
+	dec := json.NewDecoder(bytes.NewReader(e.Data))
+	dec.UseNumber() // a float64 would round a large whole number
+	_ = dec.Decode(&d)
 	if event.Removes(e.Type) {
-		d.New = nil
+		d.New, d.Types = nil, nil
 	}
 	if e.Type == event.DocumentCreated {
 		d.Old = nil
@@ -219,6 +238,10 @@ func (p Planner) Plan(ctx context.Context, slice []Logged) (*Plan, error) {
 
 	// Documents the bad revision wrote.
 	paths := sortedKeys(docs)
+	before, err := p.before(ctx, docs)
+	if err != nil {
+		return nil, err
+	}
 	for _, path := range paths {
 		d := docs[path]
 		if d.firstBad < 0 {
@@ -234,16 +257,37 @@ func (p Planner) Plan(ctx context.Context, slice []Logged) (*Plan, error) {
 				Reason: fmt.Sprintf("changed by %s %s (event %s) after the bad revision wrote it", other.Event.AuthType, other.Event.AuthID, other.Event.ID)})
 			continue
 		}
-		desired := data(first.Event).Old
+		desired := state{doc: data(first.Event).Old}
+		unknown := ""
+		if d.firstBad > 0 {
+			desired.types = data(d.events[d.firstBad-1].Event).Types
+		} else if e := before[path]; e != nil {
+			desired.types = data(e).Types
+		} else if p.Before != nil && mayHaveTypes(desired.doc) {
+			unknown = "the log no longer has the change before the bad revision's, which says which of its values are times, bytes, places or references"
+		}
+		var refused error
 		for _, c := range causeOrder {
 			for _, w := range fixed[c] {
-				if w.Path == path {
-					desired = Apply(desired, w)
+				if w.Path != path || refused != nil {
+					continue
+				}
+				desired, refused = desired.after(w)
+				if m := strings.ToUpper(w.Method); m != "PATCH" {
+					unknown = "" // nothing is left of what was there before
 				}
 			}
 		}
-		current := data(last.Event).New
-		if equalDoc(desired, current) {
+		if refused != nil {
+			plan.Conflicts = append(plan.Conflicts, Conflict{Path: path, BadEvent: last.Event.ID,
+				Reason: "the fixed revision's write can't be made: " + refused.Error()})
+			continue
+		}
+		if unknown != "" {
+			plan.Conflicts = append(plan.Conflicts, Conflict{Path: path, BadEvent: last.Event.ID, Reason: unknown})
+			continue
+		}
+		if desired.equal(data(last.Event).after()) {
 			plan.Unchanged = append(plan.Unchanged, path)
 			continue
 		}
@@ -263,8 +307,13 @@ func (p Planner) Plan(ctx context.Context, slice []Logged) (*Plan, error) {
 				continue
 			}
 			last := d.events[len(d.events)-1]
-			desired := Apply(data(last.Event).New, w)
-			if equalDoc(desired, data(last.Event).New) {
+			current := data(last.Event).after()
+			desired, err := current.after(w)
+			if err != nil {
+				plan.Conflicts = append(plan.Conflicts, Conflict{Path: w.Path, Reason: "the fixed revision's write can't be made: " + err.Error()})
+				continue
+			}
+			if desired.equal(current) {
 				continue
 			}
 			corr := correction(w.Path, desired, last, c, byID)
@@ -275,10 +324,27 @@ func (p Planner) Plan(ctx context.Context, slice []Logged) (*Plan, error) {
 	return plan, nil
 }
 
-func correction(path string, desired map[string]any, last Logged, cause string, byID map[string]*event.Event) Correction {
-	c := Correction{Path: path, Method: "PUT", Body: desired, IfMatch: last.Version, BadEvent: last.Event.ID,
+// before finds the events before the bad revision's first writes that aren't in the slice.
+func (p Planner) before(ctx context.Context, docs map[string]*docLog) (map[string]*event.Event, error) {
+	if p.Before == nil {
+		return nil, nil
+	}
+	ask := map[string]uint64{}
+	for path, d := range docs {
+		if d.firstBad == 0 && mayHaveTypes(data(d.events[0].Event).Old) {
+			ask[path] = d.events[0].Version
+		}
+	}
+	if len(ask) == 0 {
+		return nil, nil
+	}
+	return p.Before(ctx, ask)
+}
+
+func correction(path string, desired state, last Logged, cause string, byID map[string]*event.Event) Correction {
+	c := Correction{Path: path, Method: "PUT", Body: desired.doc, Types: desired.types, IfMatch: last.Version, BadEvent: last.Event.ID,
 		Cause: cause, CorrelationID: last.Event.CorrelationID, Hops: last.Event.Hops}
-	if desired == nil {
+	if desired.doc == nil {
 		c.Method, c.Body = "DELETE", nil
 	}
 	if ce := byID[cause]; ce != nil {
@@ -314,98 +380,104 @@ func (p Planner) otherWriter(d *docLog) *Logged {
 	return nil
 }
 
-// Apply returns doc after the write w. A PATCH with an update mask sets
-// the named dotted fields from the body and removes those the body lacks;
-// without a mask it merges the body's top-level fields.
-func Apply(doc map[string]any, w Write) map[string]any {
+// state is a document at one time: its fields, nil if it isn't there, and the
+// types of the values that plain JSON has none for (ADR-0016).
+type state struct {
+	doc   map[string]any
+	types map[string]string
+}
+
+// after is the document after the write w, as the Data API would leave it.
+func (s state) after(w Write) (state, error) {
 	switch strings.ToUpper(w.Method) {
 	case "DELETE":
-		return nil
+		return state{}, nil
 	case "PUT", "POST":
-		return clone(w.Body)
+		types, err := dataapi.AfterSet(w.Types)
+		doc := w.Body
+		if doc == nil {
+			doc = map[string]any{}
+		}
+		return state{doc, types}, err
 	case "PATCH":
-		body := clone(w.Body)
-		out := clone(doc)
-		if out == nil {
-			out = map[string]any{}
-		}
-		if w.UpdateMask == "" {
-			for k, v := range body {
-				out[k] = v
-			}
-			return out
-		}
+		var mask []string
 		for _, f := range strings.Split(w.UpdateMask, ",") {
-			if f = strings.TrimSpace(f); f == "" {
-				continue
-			}
-			if v, ok := lookup(body, f); ok {
-				setPath(out, f, v)
-			} else {
-				deletePath(out, f)
+			if f = strings.TrimSpace(f); f != "" {
+				mask = append(mask, f)
 			}
 		}
-		return out
+		doc, types, err := dataapi.AfterUpdate(s.doc, s.types, w.Body, w.Types, mask)
+		return state{doc, types}, err
 	}
-	return doc
+	return s, nil
 }
 
-func lookup(m map[string]any, path string) (any, bool) {
-	var cur any = m
-	for _, k := range strings.Split(path, ".") {
-		mm, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
+func (s state) equal(o state) bool {
+	return (s.doc == nil) == (o.doc == nil) && maps.Equal(s.types, o.types) && same(s.doc, o.doc)
+}
+
+// mayHaveTypes reports whether a value in v could be one that plain JSON has no
+// type for: those are texts and maps. Without its type a number is still right.
+func mayHaveTypes(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return true
+	case map[string]any:
+		_, lat := v["latitude"]
+		_, lng := v["longitude"]
+		if lat && lng && len(v) == 2 {
+			return true
 		}
-		if cur, ok = mm[k]; !ok {
-			return nil, false
+		for _, x := range v {
+			if mayHaveTypes(x) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, mayHaveTypes)
+	}
+	return false
+}
+
+// same compares two values. Two ways to write a number are the same, but not
+// whole numbers that only a float64 can't tell apart.
+func same(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(a, b, same)
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, same)
+	case json.Number, float64, int:
+		x, y := number(a), number(b)
+		if x == y {
+			return true
+		}
+		_, errX := x.Int64()
+		_, errY := y.Int64()
+		if errX == nil && errY == nil {
+			return false
+		}
+		f, errX := x.Float64()
+		g, errY := y.Float64()
+		return errX == nil && errY == nil && f == g
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// number is v as JSON writes it, or "" if it is none.
+func number(v any) json.Number {
+	switch v := v.(type) {
+	case json.Number:
+		return v
+	case float64, int:
+		b, err := json.Marshal(v)
+		if err == nil {
+			return json.Number(b)
 		}
 	}
-	return cur, true
-}
-
-func setPath(m map[string]any, path string, v any) {
-	keys := strings.Split(path, ".")
-	for _, k := range keys[:len(keys)-1] {
-		next, ok := m[k].(map[string]any)
-		if !ok {
-			next = map[string]any{}
-			m[k] = next
-		}
-		m = next
-	}
-	m[keys[len(keys)-1]] = v
-}
-
-func deletePath(m map[string]any, path string) {
-	keys := strings.Split(path, ".")
-	for _, k := range keys[:len(keys)-1] {
-		next, ok := m[k].(map[string]any)
-		if !ok {
-			return
-		}
-		m = next
-	}
-	delete(m, keys[len(keys)-1])
-}
-
-// clone deep-copies a document through JSON, which is also how both sides
-// of a comparison are normalized (numbers become float64).
-func clone(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	b, _ := json.Marshal(m)
-	var out map[string]any
-	_ = json.Unmarshal(b, &out)
-	return out
-}
-
-func equalDoc(a, b map[string]any) bool {
-	if (a == nil) != (b == nil) {
-		return false
-	}
-	return reflect.DeepEqual(clone(a), clone(b))
+	return ""
 }
 
 func containsStr(ss []string, s string) bool {

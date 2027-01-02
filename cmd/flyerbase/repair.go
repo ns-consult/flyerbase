@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/natsconn"
@@ -164,7 +166,12 @@ func repairCmd(args []string, stdout io.Writer) error {
 				return nil, err
 			}
 			var out []repair.Write
-			return out, json.Unmarshal(ws, &out)
+			dec := json.NewDecoder(bytes.NewReader(ws))
+			dec.UseNumber()
+			return out, dec.Decode(&out)
+		},
+		Before: func(ctx context.Context, versions map[string]uint64) (map[string]*event.Event, error) {
+			return eventsBefore(ctx, r, scope, versions)
 		},
 		Causes: func(_ context.Context, id string) (*event.Event, error) { return causes[id], nil },
 	}
@@ -193,6 +200,51 @@ func repairCmd(args []string, stdout io.Writer) error {
 		return errNeedsHuman
 	}
 	return nil
+}
+
+// eventsBefore finds the last event of each document before a version. It asks the
+// stream document by document, and reads an archive once for all of them.
+func eventsBefore(ctx context.Context, r dispatch.Replay, scope subject.Scope, versions map[string]uint64) (map[string]*event.Event, error) {
+	out := map[string]*event.Event{}
+	end := uint64(0)
+	for _, v := range versions {
+		end = max(end, v)
+	}
+	r.FromSeq, r.FromTime, r.Limit = 0, time.Time{}, 0
+	keep := func(v uint64, raw []byte) bool {
+		var ev event.Event
+		if json.Unmarshal(raw, &ev) == nil && ev.ID != "" {
+			if path := repair.DocPath(&ev); v < versions[path] {
+				out[path] = &ev
+			}
+		}
+		return r.Shards > 1 || v < end
+	}
+	if r.Archive != nil {
+		return out, r.Each(ctx, keep)
+	}
+	for path, before := range versions {
+		shard, err := scope.ShardFor(path, r.Shards)
+		if err != nil {
+			return nil, err
+		}
+		one := r
+		one.Trigger.Stream, one.Shards = shard.Stream(), 1
+		if one.Trigger.Filter, err = shard.Document(path); err != nil {
+			return nil, err
+		}
+		if err := one.Each(ctx, func(seq uint64, raw []byte) bool {
+			v := seq
+			if r.Shards > 1 {
+				k, _ := subject.ShardOf(path, r.Shards)
+				v = commitlog.Version{Shard: k, Seq: seq}.Encode(r.Shards)
+			}
+			return keep(v, raw) && v < before
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func needsHuman(p *repair.Plan, rs []repair.Result) bool {

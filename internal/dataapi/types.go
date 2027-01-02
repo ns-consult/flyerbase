@@ -291,3 +291,23 @@ func typeChanges(old, next map[string]string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// AfterSet is the types of a document's values after a set that names these.
+func AfterSet(types map[string]string) (map[string]string, error) {
+	return nextTypes("set", nil, types, nil, nil)
+}
+
+// AfterUpdate is a document and the types of its values after an update, for a
+// tool that works out what a write leaves. It doesn't change doc.
+func AfterUpdate(doc map[string]any, old map[string]string, data map[string]any, types map[string]string, mask []string) (map[string]any, map[string]string, error) {
+	if len(mask) == 0 {
+		mask = topFields(data)
+	}
+	next := maps.Clone(doc)
+	if next == nil {
+		next = map[string]any{}
+	}
+	applyMask(next, nestFields(data, mask), mask)
+	after, err := nextTypes("update", old, types, mask, nil)
+	return next, after, err
+}

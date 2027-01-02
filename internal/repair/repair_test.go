@@ -147,7 +147,7 @@ func TestPlanRestoresWhatBadRevisionDeletedOrUpdated(t *testing.T) {
 	}
 	for i, w := range want {
 		c := plan.Corrections[i]
-		if c.Path != w.Path || c.Method != w.Method || c.IfMatch != w.IfMatch || !reflect.DeepEqual(clone(c.Body), w.Body) {
+		if c.Path != w.Path || c.Method != w.Method || c.IfMatch != w.IfMatch || !same(c.Body, w.Body) {
 			t.Fatalf("correction %d: %+v, want %+v", i, c, w)
 		}
 	}
@@ -165,13 +165,105 @@ func TestPlanCauseNotReplayed(t *testing.T) {
 	}
 }
 
-func TestApply(t *testing.T) {
-	got := Apply(doc("a", 1, "m", doc("x", 1, "y", 2)), Write{Method: "PATCH", UpdateMask: "m.x,a,gone", Body: doc("m", doc("x", 9))})
-	if !reflect.DeepEqual(got, doc("m", doc("x", float64(9), "y", float64(2)))) {
-		t.Fatalf("%v", got)
+func TestAfter(t *testing.T) {
+	at, other := "2026-05-01T10:00:00.000000Z", "2026-06-01T10:00:00.000000Z"
+	was := state{doc("a", 1, "m", doc("x", 1, "y", at, "z", at)), map[string]string{"m.y": "timestamp", "m.z": "timestamp"}}
+	for name, c := range map[string]struct {
+		write Write
+		want  state
+	}{
+		"fields in maps": {Write{Method: "PATCH", UpdateMask: "m.x,a,gone", Body: doc("m", doc("x", 9))},
+			state{doc("m", doc("x", 9, "y", at, "z", at)), was.types}},
+		"fields by their paths": {Write{Method: "PATCH", UpdateMask: "m.x,m.y", Body: doc("m.x", 9, "m.y", other), Types: map[string]string{"m.y": "timestamp"}},
+			state{doc("a", 1, "m", doc("x", 9, "y", other, "z", at)), was.types}},
+		"a time as a text": {Write{Method: "PATCH", UpdateMask: "m.y", Body: doc("m.y", other)},
+			state{doc("a", 1, "m", doc("x", 1, "y", other, "z", at)), map[string]string{"m.z": "timestamp"}}},
+		"no mask": {Write{Method: "PATCH", Body: doc("m", 2)}, state{doc("a", 1, "m", 2), nil}},
+		"put":     {Write{Method: "PUT", Body: doc("b", at), Types: map[string]string{"b": "timestamp"}}, state{doc("b", at), map[string]string{"b": "timestamp"}}},
+		"delete":  {Write{Method: "DELETE"}, state{}},
+	} {
+		if got, err := was.after(c.write); err != nil || !got.equal(c.want) {
+			t.Errorf("%s: %+v %v, want %+v", name, got, err, c.want)
+		}
 	}
-	if Apply(doc("a", 1), Write{Method: "DELETE"}) != nil {
-		t.Fatal("delete")
+	if _, err := was.after(Write{Method: "PATCH", UpdateMask: "a", Body: doc("a", at), Types: map[string]string{"b": "timestamp"}}); err == nil {
+		t.Error("a type outside the mask is taken")
+	}
+	if (state{doc: doc("n", json.Number("9007199254740993"))}).equal(state{doc: doc("n", json.Number("9007199254740992"))}) {
+		t.Error("two large whole numbers are the same")
+	}
+	if !(state{doc: doc("n", json.Number("5.0"))}).equal(state{doc: doc("n", 5)}) {
+		t.Error("5.0 isn't 5")
+	}
+}
+
+// typed adds the types of an event's values to it.
+func typed(t *testing.T, e *event.Event, types map[string]string) *event.Event {
+	t.Helper()
+	d := map[string]any{}
+	if err := json.Unmarshal(e.Data, &d); err != nil {
+		t.Fatal(err)
+	}
+	d["types"] = types
+	var err error
+	if e.Data, err = json.Marshal(d); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestPlanKeepsTypes(t *testing.T) {
+	at := "2026-05-01T10:00:00.000000Z"
+	times := map[string]string{"at": "timestamp"}
+	b := &logb{t: t}
+	made := typed(t, b.add(event.DocumentCreated, "events/e1", event.AuthUser, "alice", "", "", nil, doc("at", at, "n", 1)), times)
+	// The bad revision wrote the whole document back and lost the type; the title is right.
+	b.add(event.DocumentUpdated, "events/e1", event.AuthWorkload, "publisher", "pub-7", made.ID, doc("at", at, "n", 1), doc("at", at, "n", 1, "title", "Jazz"))
+	fixed := fixedRevision(map[string][]Write{made.ID: {{Method: "PATCH", Path: "events/e1", UpdateMask: "title", Body: doc("title", "Jazz")}}})
+	check := func(name string, p Planner, slice []Logged) {
+		t.Helper()
+		plan, err := p.Plan(context.Background(), slice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Corrections) != 1 || !reflect.DeepEqual(plan.Corrections[0].Types, times) || plan.Corrections[0].IfMatch != 2 {
+			t.Errorf("%s: %+v", name, plan)
+		}
+	}
+	check("whole slice", Planner{Revision: "pub-7", Fixed: fixed}, b.slice)
+
+	later := b.slice[1:]
+	causes := func(context.Context, string) (*event.Event, error) { return made, nil }
+	check("slice that begins later", Planner{Revision: "pub-7", Fixed: fixed, Causes: causes,
+		Before: func(_ context.Context, versions map[string]uint64) (map[string]*event.Event, error) {
+			if !reflect.DeepEqual(versions, map[string]uint64{"events/e1": 2}) {
+				t.Errorf("asked for %v", versions)
+			}
+			return map[string]*event.Event{"events/e1": made}, nil
+		}}, later)
+
+	gone := func(context.Context, map[string]uint64) (map[string]*event.Event, error) { return nil, nil }
+	plan, err := Planner{Revision: "pub-7", Fixed: fixed, Causes: causes, Before: gone}.Plan(context.Background(), later)
+	if err != nil || len(plan.Corrections) != 0 || len(plan.Conflicts) != 1 {
+		t.Errorf("the change before is gone: %+v %v", plan, err)
+	}
+}
+
+func TestApplierSendsTypes(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.Path + " " + r.Header.Get("If-Match") + r.Header.Get("Ce-Causationid") + " " + string(b)
+		_, _ = io.WriteString(w, `{"writes":[{"path":"a/1","version":9}]}`)
+	}))
+	defer srv.Close()
+	rs := Applier{DataURL: srv.URL}.Apply(context.Background(), []Correction{{Path: "a/1", Method: "PUT", Body: doc("at", "x"),
+		Types: map[string]string{"at": "timestamp"}, IfMatch: 4, BadEvent: "bad-1", CorrelationID: "corr", Hops: 1}})
+	if want := `POST /v1/batch bad-1 {"writes":[{"data":{"at":"x"},"ifVersion":4,"op":"set","path":"a/1","types":{"at":"timestamp"}}]}`; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+	if rs[0].Status != "applied" || rs[0].Version != 9 {
+		t.Errorf("%+v", rs)
 	}
 }
 
