@@ -6,6 +6,7 @@ import { canonicalJSON, normTime, readCurrent } from "./mirror.js";
 import { pool } from "./pool.js";
 import {
   checkMetadataKeys,
+  isFolderMarker,
   md5,
   objectRecordPath,
   selectMetadata,
@@ -156,7 +157,7 @@ export async function storageParity(opts: StorageParityOptions): Promise<Storage
     batch = [];
   };
   for await (const f of listGcs(source, prefix || undefined)) {
-    if (f.name.endsWith("/")) continue; // a folder marker, which the Storage API doesn't take
+    if (isFolderMarker(f.name)) continue; // a folder marker, which the Storage API doesn't take
     rep.firebase++;
     if (batch.push(f) >= 500) await flush();
   }

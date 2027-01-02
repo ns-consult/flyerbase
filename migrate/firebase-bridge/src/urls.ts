@@ -95,7 +95,8 @@ export function rewriteURLs(data: Data, opts: RewriteOptions): { data: Data; rew
       return out;
     }
     if (Array.isArray(v)) return v.map((x, i) => walk(x, field ? `${field}.${i}` : String(i)));
-    if (v !== null && typeof v === "object") {
+    // A time, a place or a reference is no map: it stays as it is.
+    if (v !== null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v))) {
       const o: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(v)) o[k] = walk(x, field ? `${field}.${k}` : k);
       return o;
@@ -141,7 +142,9 @@ export async function rewriteCollection(opts: RewriteCollectionOptions): Promise
     const snap = await q.get();
     for (const d of snap.docs) {
       rep.scanned++;
-      const { data, rewrites } = rewriteURLs(d.data() ?? {}, opts);
+      // As the Data API holds them, and back with the same types: times, bytes
+      // and the difference between 7.0 and 7 stay.
+      const { data, rewrites } = rewriteURLs(d.raw() ?? {}, opts);
       if (rewrites.length === 0) continue;
       rep.fields += rewrites.length;
       if (opts.dryRun) {
@@ -150,7 +153,7 @@ export async function rewriteCollection(opts: RewriteCollectionOptions): Promise
         continue;
       }
       try {
-        await db.doc(d.path).set(data, { ifVersion: d.version });
+        await db.request("POST", "/v1/batch", { writes: [{ op: "set", path: d.path, data, types: d.types, ifVersion: d.version }] });
         rep.rewritten++;
         opts.onDocument?.(d.path, rewrites, "rewritten");
       } catch (e) {

@@ -111,6 +111,29 @@ describe("storage mirror", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () =>
     assert.equal((await ledger("users/u1/a b.png"))?.deleted, true);
   });
 
+  test("a name that a URL would turn into another one touches no other object", async () => {
+    const src = new FakeBucket();
+    const m = mirrorFor(src);
+    src.write("odd/b.txt", "the good one");
+    assert.equal(await m.sync("odd/b.txt", "finalized"), "uploaded");
+    for (const name of ["odd/./b.txt", "odd/a/../b.txt", "odd//b.txt", "/odd/b.txt"]) {
+      src.write(name, "another");
+      await assert.rejects(m.sync(name, "finalized"), { status: 400 }, name);
+      src.objs.delete(name);
+      await assert.rejects(m.sync(name, "deleted"), { status: 400 }, name);
+    }
+    assert.equal(api.objs.get("uploads/odd/b.txt")?.body, "the good one");
+  });
+
+  test("the marker of an empty folder is no failure", async () => {
+    const src = new FakeBucket();
+    const m = mirrorFor(src);
+    src.write("empty/", "");
+    assert.equal(await m.sync("empty/", "finalized"), "folder");
+    src.objs.delete("empty/");
+    assert.equal(await m.sync("empty/", "deleted"), "folder");
+  });
+
   test("a newer state mirrored during an upload is mirrored again", async () => {
     const src = new FakeBucket();
     const m = mirrorFor(src);

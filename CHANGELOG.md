@@ -253,6 +253,10 @@ None for a new install. Follow [docs/projects.md](docs/projects.md), or
   Go SDKs, a function or an agent's `data_update`, removed the field instead of changing it. It
   changes it now, with the clients you have: only the Data API needs the new version. Fields
   lost that way can be read from the document's history.
+- The Firebase bridge's `rewriteCollection`, which changes download URLs in documents, turned the times,
+  bytes, places and references of each document it rewrote into maps. They stay now
+- The bridge's Storage mirror wrote an object named like `a/../b.png` over `b.png`. Such a name fails
+  now, and the marker of an empty folder no longer does
 - A query without a `limit` in `@flyerbase/web`, and so behind `@flyerbase/web-firestore`, stopped at
   100 documents without saying so. `get()` and `onSnapshot()` have every match now, as in Firestore, and
   a `limit` may be above 1000. Rules see no `context.limit` for a query without one. `limit(0)` and a
