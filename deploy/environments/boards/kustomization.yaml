@@ -8,4 +8,4 @@ resources:
 images:
   - name: flyerbase-boards
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-boards
-    digest: sha256:d98edcc806be0883a555486c8734c93f321d5b947d59705f4608999ea84f23c2
+    digest: sha256:fa4c518addc1fee5418a6f4192e63a194241e1e3e9863b4e2fdf54e3fa5476c6
