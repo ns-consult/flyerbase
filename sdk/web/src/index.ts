@@ -438,7 +438,7 @@ interface DocJSON {
 }
 
 const toSnapshot = (d: DocJSON, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, false, false, d.types, db);
-const cachedSnapshot = (d: CachedDoc, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, true, false, d.types, db);
+const cachedSnapshot = (d: CachedDoc, db: Flyerbase, pending = false) => new DocumentSnapshot(d.path, d.data, d.version, true, pending, d.types, db);
 const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.raw(), version: s.version, ...(s.types && { types: s.types }) });
 /** A reference of this SDK, of @flyerbase/web-firestore (by its methods, which no data has) or of Firebase. */
 const isRef = (v: unknown): v is RefLike => {
@@ -457,6 +457,15 @@ function encodeWrite<O extends "create" | "set" | "update" | "merge">(op: O, dat
     ...(Object.keys(e.types).length > 0 && { types: e.types }),
     ...(taken.transforms.length > 0 && { transforms: taken.transforms }),
   };
+}
+
+/** A write of this client, as its listeners show it. */
+interface LocalWrite {
+  w: PendingWrite;
+  /** The version that it produced, once the server has it. */
+  version?: number;
+  /** Whether the cache has it, sent or queued. */
+  cached?: boolean;
 }
 
 /** A document's fields in the Data API's form, with their types. */
@@ -548,7 +557,7 @@ export class Flyerbase {
   private retryDelay = 1000;
   private chain: Promise<void> = Promise.resolve();
   /** Writes in flight, oldest first; version is set once the server answers. */
-  private locals: { w: PendingWrite; version?: number }[] = [];
+  private locals: LocalWrite[] = [];
   private readonly watchers = new Set<Watcher>();
 
   constructor(opts: FlyerbaseOptions) {
@@ -654,10 +663,10 @@ export class Flyerbase {
   write(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
     // Latency compensation: listeners see the write now, and keep seeing it
     // until their server state catches up with the version it produced.
-    const local: { w: PendingWrite; version?: number } = { w: { ...w, data: w.data && structuredClone(w.data) } };
+    const local: LocalWrite = { w: { ...w, data: w.data && structuredClone(w.data) } };
     this.locals.push(local);
     this.notify(w.path);
-    const p = this.sendWrite(w);
+    const p = this.sendWrite(w, () => (local.cached = true));
     p.then(
       (r) => {
         local.version = r.version;
@@ -677,11 +686,12 @@ export class Flyerbase {
    * @internal The snapshot a listener shows: its server state with this
    * client's unconfirmed writes to the document applied on top.
    */
-  overlay(server: DocumentSnapshot): DocumentSnapshot {
+  overlay(server: DocumentSnapshot, has?: ReadonlySet<LocalWrite>): DocumentSnapshot {
     let data = server.raw();
     let types = server.types;
     let pending = false;
     for (const l of this.locals) {
+      if (has?.has(l)) continue;
       if (l.w.path !== server.path || (l.version !== undefined && l.version <= server.version)) continue;
       [data, types] = applyLocal(data, types, l.w);
       pending = true;
@@ -692,11 +702,26 @@ export class Flyerbase {
   /**
    * @internal This client's writes to documents that inScope accepts and
    * that a listener whose server state is as of readAt does not reflect yet.
+   * has are those that its state has anyhow.
    */
-  localWrites(inScope: (path: string) => boolean, readAt: number): PendingWrite[] {
+  localWrites(inScope: (path: string) => boolean, readAt: number, has?: ReadonlySet<LocalWrite>): PendingWrite[] {
     return this.locals
-      .filter((l) => inScope(l.w.path) && (l.version === undefined || l.version > readAt))
+      .filter((l) => !has?.has(l) && inScope(l.w.path) && (l.version === undefined || l.version > readAt))
       .map((l) => l.w);
+  }
+
+  /**
+   * @internal What fn reads from the cache, for a listener that can't reach
+   * the server, and the writes of this client that are in it already. It
+   * waits for the writes before it, so that none is half in the cache.
+   */
+  async offline<T>(fn: (c: Cache) => Promise<T | undefined>): Promise<{ state: T; has: ReadonlySet<LocalWrite> } | undefined> {
+    const read = this.chain.then(async () => {
+      const state = await this.cached(fn);
+      return state === undefined ? undefined : { state, has: new Set(this.locals.filter((l) => l.cached)) };
+    });
+    this.chain = read.then(() => undefined);
+    return read;
   }
 
   /** @internal Registers a listener to re-render on local writes. */
@@ -729,11 +754,12 @@ export class Flyerbase {
     });
   }
 
-  private sendWrite(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
-    if (!this.queueing) return this.writeNow(w);
+  /** inCache is called once the cache has the write, be it sent or queued. */
+  private sendWrite(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<WriteResult> {
+    if (!this.queueing) return this.writeNow(w, inCache);
     // The chain waits until each write is sent or queued, not until a
     // queued write reaches the server.
-    const step = this.chain.then(() => this.sendOrQueue(w));
+    const step = this.chain.then(() => this.sendOrQueue(w, inCache));
     this.chain = step.then(
       () => undefined,
       () => undefined,
@@ -741,25 +767,26 @@ export class Flyerbase {
     return step.then((s) => s.done);
   }
 
-  private async sendOrQueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+  private async sendOrQueue(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<{ done: Promise<WriteResult> }> {
     w = { ...w, key: w.key ?? newKey() };
-    if ((await this.pendingWrites()).length > 0) return this.enqueueWrite(w);
+    if ((await this.pendingWrites()).length > 0) return this.enqueueWrite(w, inCache);
     try {
-      return { done: Promise.resolve(await this.writeNow(w)) };
+      return { done: Promise.resolve(await this.writeNow(w, inCache)) };
     } catch (e) {
-      if (unreachable(e) || outcomeUnknown(e)) return this.enqueueWrite(w);
+      if (unreachable(e) || outcomeUnknown(e)) return this.enqueueWrite(w, inCache);
       throw e;
     }
   }
 
-  private async writeNow(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
+  private async writeNow(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<WriteResult> {
     const r = await this.send(w);
     await this.applyToCache(answered(w, r), r.version);
+    inCache();
     return r;
   }
 
   /** Queues w and applies it to the cache; done settles when it is sent. */
-  private async enqueueWrite(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+  private async enqueueWrite(w: PendingWrite & { ifVersion?: number }, inCache: () => void): Promise<{ done: Promise<WriteResult> }> {
     const queued = await this.cached(async (c) => {
       const cur = await c.getDoc(w.path);
       let ifVersion: number | "previous" | undefined = w.ifVersion;
@@ -773,6 +800,7 @@ export class Flyerbase {
       return added;
     });
     if (!queued) throw new Error("flyerbase: could not queue the write");
+    inCache();
     const done = new Promise<WriteResult>((resolve, reject) => this.waiters.set(queued.seq!, { resolve, reject }));
     this.scheduleRetry();
     return { done };
@@ -1135,10 +1163,12 @@ export class DocumentReference<T = Data> {
     const gone = (version: number) => new DocumentSnapshot(this.path, undefined, version, false, false, undefined, this.db);
     let current = gone(0);
     let ready = false;
+    let has: ReadonlySet<LocalWrite> | undefined; // the local writes in current, while that is the cache's
+    let stopped = false;
     let shown: string | undefined;
     // Emits the server state with local writes on top, skipping a repeat.
     const emit = () => {
-      const snap = this.db.overlay(current);
+      const snap = this.db.overlay(current, has);
       const key = snapshotKey(snap, opts.includeMetadataChanges === true);
       if (key === shown) return;
       shown = key;
@@ -1152,6 +1182,7 @@ export class DocumentReference<T = Data> {
       snapshot: (docs, readAt) => {
         current = docs[0] ?? gone(readAt);
         ready = true;
+        has = undefined;
         void this.db.cached((c) => c.putDocs([toCached(current)]));
         this.db.serverMoved();
         emit();
@@ -1163,9 +1194,22 @@ export class DocumentReference<T = Data> {
         this.db.serverMoved();
         emit();
       },
+      offline: async () => {
+        if (ready || opts.consistency === "strong") return;
+        const c = await this.db.offline(async (c) => {
+          const d = await c.getDoc(this.path);
+          return d && cachedSnapshot(d, this.db, (await c.pending()).some((w) => w.path === this.path));
+        });
+        if (!c || ready || stopped) return;
+        current = c.state;
+        has = c.has;
+        ready = true;
+        emit();
+      },
       error,
     });
     return () => {
+      stopped = true;
       unwatch();
       stop();
     };
@@ -1368,17 +1412,33 @@ export class Query<T = Data> {
   }
 
   private async fromCache(key: string, turned: boolean): Promise<QuerySnapshot<T> | undefined> {
-    return this.db.cached(async (c) => {
-      const q = await c.getQuery(key);
-      if (!q) return undefined;
+    const s = await this.db.cached((c) => this.remembered(c, JSON.parse(key) as QueryJSON));
+    if (!s) return undefined;
+    const docs = turned ? s.docs.reverse() : s.docs;
+    return new QuerySnapshot(docs, s.readAt, allAdded(docs), undefined, true) as QuerySnapshot<T>;
+  }
+
+  /**
+   * What the cache has for q as it is sent: the documents that it found last
+   * time, each as it was seen last. Those that have a queued write, new ones
+   * too, are matched against q again.
+   */
+  private async remembered(c: Cache, q: QueryJSON): Promise<{ docs: DocumentSnapshot[]; readAt: number } | undefined> {
+    const last = await c.getQuery(JSON.stringify(q));
+    if (!last) return undefined;
+    const queued = new Set(q.startAt || q.startAfter ? [] : (await c.pending()).map((w) => w.path).filter((p) => inScope(q, p)));
+    const read = async (paths: Iterable<string>) => {
       const docs: DocumentSnapshot[] = [];
-      for (const p of q.paths) {
+      for (const p of paths) {
         const d = await c.getDoc(p);
-        if (d?.data) docs.push(cachedSnapshot(d, this.db));
+        if (d?.data && (!queued.has(p) || matches(q, p, d.data, d.types))) docs.push(cachedSnapshot(d, this.db, queued.has(p)));
       }
-      if (turned) docs.reverse();
-      return new QuerySnapshot(docs, q.readAt, allAdded(docs), undefined, true) as QuerySnapshot<T>;
-    });
+      return docs;
+    };
+    const docs = await read(new Set([...last.paths, ...queued]));
+    const sorted = queued.size > 0 ? inOrder(q, docs) : docs;
+    // Only the server knows where a list or a map goes: leave new documents out then.
+    return { docs: sorted ? sorted.slice(0, q.limit) : await read(last.paths), readAt: last.readAt };
   }
 
   /**
@@ -1406,6 +1466,8 @@ export class Query<T = Data> {
     let pending: { change: WireChange; newIndex: number }[] = [];
     let ready = false;
     let readAt = 0;
+    let has: ReadonlySet<LocalWrite> | undefined; // the local writes in docs, while those are the cache's
+    let stopped = false;
     let shown: DocumentSnapshot[] = [];
     let shownKey: string | undefined;
     const meta = opts.includeMetadataChanges === true;
@@ -1415,7 +1477,7 @@ export class Query<T = Data> {
 
     /** The server window with this client's unconfirmed writes applied. */
     const view = (): DocumentSnapshot[] => {
-      const local = compensate ? this.db.localWrites(scoped, readAt) : [];
+      const local = compensate ? this.db.localWrites(scoped, readAt, has) : [];
       if (local.length === 0) return docs;
       const server = new Map(docs.map((d) => [d.path, d]));
       const touched = [...new Set(local.map((w) => w.path))];
@@ -1431,16 +1493,10 @@ export class Query<T = Data> {
           [data, types] = applyLocal(data, types, w);
           known = true;
         }
-        if (known && matches(q, path, data, types)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true, types, this.db));
+        if (known && matches(q, path, data, types)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, has !== undefined, true, types, this.db));
       }
-      let undecided = false;
-      const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => {
-        const c = compare(q, a.path, a.raw()!, b.path, b.raw()!, a.types, b.types);
-        if (c === undefined) undecided = true;
-        return c ?? 0;
-      };
-      out.sort(cmp);
-      if (undecided) return docs; // array or object order values: wait for the server
+      if (!inOrder(q, out)) return docs; // array or object order values: wait for the server
+      const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => compare(q, a.path, a.raw()!, b.path, b.raw()!, a.types, b.types) ?? 0;
       const limit = q.limit ?? Infinity;
       if (docs.length >= limit) {
         // Past the last server document, the server may know documents
@@ -1453,14 +1509,14 @@ export class Query<T = Data> {
 
     const emit = () => {
       const v = turned ? view().slice().reverse() : view();
-      const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.raw(), d.types] : [d.path, d.raw(), d.types])));
+      const key = canonicalJSON([meta && has !== undefined, v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.raw(), d.types] : [d.path, d.raw(), d.types]))]);
       if (key === shownKey) return;
       // From what the app was shown, not from what the server sent: a local
       // write may have taken a document out, or put it in, before.
       const changes = diff(shown, v, meta);
       shown = v;
       shownKey = key;
-      next(new QuerySnapshot(v.slice(), readAt, changes) as QuerySnapshot<T>);
+      next(new QuerySnapshot(v.slice(), readAt, changes, undefined, has !== undefined) as QuerySnapshot<T>);
     };
 
     const unwatch = this.db.watch({
@@ -1476,6 +1532,7 @@ export class Query<T = Data> {
           await c.putQuery(JSON.stringify(q), { paths: d.map((x) => x.path), readAt: at });
         });
         ready = true;
+        has = undefined;
         readAt = at;
         this.db.serverMoved();
         emit();
@@ -1507,9 +1564,19 @@ export class Query<T = Data> {
         this.db.serverMoved();
         emit();
       },
+      offline: async () => {
+        if (opts.consistency === "strong") return;
+        const c = await this.db.offline((c) => this.remembered(c, q));
+        if (!c || ready || stopped) return;
+        ({ docs, readAt } = c.state);
+        has = c.has;
+        ready = true;
+        emit();
+      },
       error,
     });
     return () => {
+      stopped = true;
       unwatch();
       stop();
     };
@@ -1716,6 +1783,17 @@ interface Watcher {
   serverVersion(path: string): number | undefined;
 }
 
+/** Sorts docs as q does; undefined if only the server knows how. */
+function inOrder(q: QueryJSON, docs: DocumentSnapshot[]): DocumentSnapshot[] | undefined {
+  let decided = true;
+  docs.sort((a, b) => {
+    const c = compare(q, a.path, a.raw()!, b.path, b.raw()!, a.types, b.types);
+    if (c === undefined) decided = false;
+    return c ?? 0;
+  });
+  return decided ? docs : undefined;
+}
+
 /** The changes from a to b, matched by path; a new version of the same data is one only if metadata is asked for. */
 function diff(a: DocumentSnapshot[], b: DocumentSnapshot[], metadata: boolean): DocumentChange[] {
   const before = new Map(a.map((d) => [d.path, d]));
@@ -1805,6 +1883,8 @@ interface ListenHandlers {
   change(c: WireChange, seq: number, newIndex: number, more: boolean): void;
   /** The listener is idle and caught up with the log up to seq. */
   sync?(seq: number): void;
+  /** The server can't be reached. */
+  offline(): Promise<void>;
   error?: (e: Error) => void;
 }
 
@@ -1874,6 +1954,8 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
           h.error?.(e);
           return; // retrying will not help
         }
+        // Until the server can be reached, what the cache has is better than nothing.
+        if (db.cache && unreachable(e)) void h.offline();
       }
       if (ctl.signal.aborted) return;
       await sleep(Math.max(backoff, wait));

@@ -156,7 +156,16 @@ await db.doc("posts/p1").get({ source: "cache" }); // never touches the network
   replaced by cached data. `server` never falls back; `cache` never asks.
 - A query offline returns the documents it returned last time, each in its
   latest cached state. They are not matched against the query again, so a
-  document that changed since may no longer fit it.
+  document that changed since may no longer fit it. Only documents with a
+  write that waits to be sent are: a new one that fits is in the list, one
+  that no longer fits is not.
+- A listener that can't reach the server shows the same, with `fromCache`, and
+  then your own writes as you make them. Once the server answers, its state
+  takes over; the callback comes when that differs from what was shown, or, with
+  `includeMetadataChanges`, in any case. Without a cached state, or with
+  `consistency: "strong"`, the listener waits for the server. One that had the
+  server's state before the connection was lost keeps it, and `fromCache` stays
+  `false`.
 - A failing cache (quota, private browsing) never fails a read or a write.
 
 ### Writes while offline
