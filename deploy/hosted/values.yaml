@@ -7,7 +7,7 @@ images:
     flyerbase-app-functions: "sha256:db064e89088d28b9283eb3b986f1112c83488b207d8ed9e8901dce51285ee7c0"
     flyerbase-auth: "sha256:f39fc147d3686c18eb837105fd5dfa4f199092e228b7a940deec56ea55a01f8d"
     flyerbase-data: "sha256:5462fcfa454d4f31b5cb22a75085fe2549681e4305561edb0faf13579b3439ae"
-    flyerbase-hosting: "sha256:eb0c01934c0d8cdd4e82d16d1e61583bb1a4c5611720f7adb16ed6d431a89c11"
+    flyerbase-hosting: "sha256:795ed3a89a0a76d9b485f7cb97c01b7ad2067f06d3c2bb0e36a1027ec4abd452"
     flyerbase-rules: "sha256:471244bf63a38884e95fe53f57aa94ac75cabc45bc13aa4fbd711b2cf8cb1a19"
     flyerbase-storage: "sha256:9ac82884572c0b4f41acd5e4791987221485817d37a3802f00e43560c6dfa149"
 nats:
